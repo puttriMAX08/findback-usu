@@ -1,15 +1,19 @@
+import { useRef } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
-import { Search, Bell, User, LogOut, Wallet, Key, CreditCard, Smartphone, Umbrella, Package, GlassWater } from 'lucide-react'
+import { ArrowUpRight, BookOpen, X, Landmark, PackageSearch, LogIn, Bell, User, LogOut, Wallet, Key, CreditCard, Smartphone, Umbrella, Package, GlassWater } from 'lucide-react'
 
 const icons = { Dompet: Wallet, Kunci: Key, Kartu: CreditCard, Elektronik: Smartphone, Payung: Umbrella, 'Botol Minum': GlassWater, Lainnya: Package }
-export const CatIcon = ({ cat, size = 32 }) => { const I = icons[cat] || Package; return <I size={size} /> }
+export const CatIcon = ({ cat, size = 32 }) => { const Icon = icons[cat] || Package; return <Icon size={size} /> }
+export const roles = { user: 'Mahasiswa', staff: 'Petugas', admin: 'Admin' }
 
-export function Navbar({ role, setRole }) {
+export function Navbar({ role, user, logout }) {
   const nav = useNavigate()
-  return (
-    <header className="nav"><div className="bar">
-      <Link to="/" className="logo"><Search size={20} />FindBack</Link>
-      <nav>
+  const guide = useRef(null)
+  return <>
+    <div className="utility"><div className="wrap"><span><Landmark size={14}/>Universitas Sumatera Utara</span><button onClick={() => guide.current.showModal()}>Panduan layanan <ArrowUpRight size={13}/></button></div></div>
+    <header className="nav"><div className="bar wrap">
+      <Link to="/" className="logo"><span className="brandmark"><PackageSearch size={28}/></span><span>FindBack <em>USU</em><small>Portal Barang Hilang &amp; Temuan</small></span></Link>
+      <nav aria-label="Navigasi utama">
         <NavLink to="/" end>Beranda</NavLink>
         {role === 'user' && <>
           <NavLink to="/lapor/hilang">Lapor Hilang</NavLink>
@@ -17,18 +21,16 @@ export function Navbar({ role, setRole }) {
           <NavLink to="/notifikasi"><Bell size={16} />Notifikasi</NavLink>
           <NavLink to="/profil"><User size={16} />Profil</NavLink>
         </>}
-        {role === 'staff' && <NavLink to="/petugas">Dashboard Petugas</NavLink>}
-        {role === 'admin' && <NavLink to="/admin">Dashboard Admin</NavLink>}
+        {role === 'staff' && <NavLink to="/petugas">Dasbor Petugas</NavLink>}
+        {role === 'admin' && <NavLink to="/admin">Dasbor Admin</NavLink>}
       </nav>
-      {role
-        ? <button className="btn sm alt" onClick={() => { setRole(null); nav('/') }}><LogOut size={16} />Keluar</button>
-        : <Link className="btn sm" to="/masuk">Masuk</Link>}
+      {role && <span className="session-name">{user.name}</span>}{role ? <button className="btn sm alt" onClick={async () => { if(await logout()) nav('/') }}><LogOut size={16}/>Keluar</button> : <Link className="btn sm" to="/masuk"><LogIn size={16}/>Masuk</Link>}
     </div></header>
-  )
+    <dialog ref={guide} className="guide"><div className="row"><BookOpen/><h2>Panduan layanan</h2><button aria-label="Tutup panduan" onClick={() => guide.current.close()}><X/></button></div><ol><li><b>Cari barang.</b> Telusuri laporan berdasarkan nama, lokasi, kategori, atau tanggal.</li><li><b>Buat laporan.</b> Masuk sebagai mahasiswa untuk melaporkan barang hilang atau temuan.</li><li><b>Ajukan klaim.</b> Buka detail barang temuan, jelaskan ciri khusus, lalu ikuti verifikasi dan serah terima.</li></ol></dialog>
+  </>
 }
 
-// Pembatas halaman berdasarkan peran
 export function Need({ role, roles, children }) {
   if (roles.includes(role)) return children
-  return <div className="box narrow"><p>Kamu perlu masuk dulu untuk membuka halaman ini.</p><Link className="btn" to="/masuk">Masuk</Link></div>
+  return <div className="box narrow"><h1>Akses layanan</h1><p>Masuk dengan peran yang sesuai untuk membuka halaman ini.</p><Link className="btn" to="/masuk">Masuk</Link></div>
 }

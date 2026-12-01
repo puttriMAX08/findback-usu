@@ -1,17 +1,23 @@
 import { Link } from 'react-router-dom'
-import { MapPin, Calendar } from 'lucide-react'
+import { MapPin, CalendarDays } from 'lucide-react'
 import { CatIcon } from './Layout'
+import { Artwork } from './Artwork'
+
+export function ItemArt({item}) {
+  const kind = item.cat === 'Dompet' && item.color?.toLowerCase() === 'cokelat' ? 'Dompet cokelat' : item.cat
+  return <div className={'thumb tone-' + (item.id % 6)}>
+    {item.photo ? <img className="report-photo" alt={item.name} src={item.photo}/> : ['Dompet','Kunci','Kartu','Elektronik','Payung','Botol Minum'].includes(item.cat)
+      ? <Artwork kind={kind} label={'Ilustrasi kategori ' + item.cat}/> : <CatIcon cat={item.cat} size={48}/>}
+    <span className={'tag ' + item.type}>{item.type === 'hilang' ? 'Hilang' : 'Temuan'}</span>
+  </div>
+}
 
 export default function ItemCard({ item }) {
-  return (
-    <Link to={`/barang/${item.id}`} className="card">
-      <div className={`thumb ${item.type}`}><CatIcon cat={item.cat} /></div>
-      <div className="info">
-        <span className={`tag ${item.type}`}>{item.type === 'hilang' ? 'Hilang' : 'Temuan'}</span>
-        <h3>{item.name}</h3>
-        <div className="meta"><MapPin size={14} />{item.loc}</div>
-        <div className="meta"><Calendar size={14} />{item.date} · {item.status}</div>
-      </div>
-    </Link>
-  )
+  return <Link to={'/barang/' + item.id} className="card">
+    <ItemArt item={item}/>
+    <div className="info"><small className="eyebrow">{item.cat}</small><h3>{item.name}</h3>
+      <div className="meta"><MapPin size={14}/>{item.loc}</div>
+      <div className="card-foot"><span className="meta"><CalendarDays size={14}/>{new Date(item.date+'T00:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})}</span><span className="item-status">{item.status}</span></div>
+
+    </div></Link>
 }

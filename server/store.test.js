@@ -1,0 +1,124 @@
+import http from 'node:http'
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createStore } from './store.js'
+import { createApi } from './api.js'
+
+function setup(){
+  const db=createStore()
+  const actor=id=>db.user(db.auth('demo',{id}).token)
+  const [finder,owner,other,staff,admin]=['ari','nia','bima','satpam','admin'].map(actor)
+  const item=(u,id=3)=>db.snapshot(u).items.find(i=>i.id===id)
+  return {db,finder,owner,other,staff,admin,item}
+}
+test('penitipan menunggu pemeriksaan kode dan memindahkan hak verifikasi',()=>{
+  const {db,finder,owner,staff,item}=setup()
+  db.act(owner,3,'claim',{evidence:'Tanda A'})
+  const c=item(finder).claims[0]
+  db.act(finder,3,'deposit',{to:'satpam'})
+  assert.equal(item(finder).holds,true)
+  assert.equal(item(staff).deposit,null)
+  assert.throws(()=>db.act(staff,3,'receive',{code:'salah'}))
+  assert.throws(()=>db.act(finder,3,'approve',{claim:c.id,version:0,reason:'Sesuai'}))
+  db.act(staff,3,'receive',{code:item(finder).deposit})
+  assert.equal(item(staff).holds,true)
+  assert.equal(item(finder).claims.length,0)
+  assert.throws(()=>db.act(finder,3,'approve',{claim:c.id,version:0,reason:'Sesuai'}))
+  db.act(staff,3,'approve',{claim:c.id,version:0,reason:'Tanda sesuai.'})
+})
+test('kode privat satu kali, dua pihak independen dan batas percobaan',()=>{
+  const {db,finder,owner,other,item}=setup()
+  db.act(owner,3,'claim',{evidence:'Tanda A'})
+  const c=item(owner).claims[0], b={claim:c.id}
+  assert.throws(()=>db.act(finder,3,'claim',{evidence:'milik sendiri'}))
+  assert.throws(()=>db.act(owner,3,'claim',{evidence:'duplikat'}))
+  assert.throws(()=>db.act(other,3,'message',{...b,text:'pesan'}))
+  assert.equal(item(null).claims.length,0)
+  assert.equal(item(null).secret,undefined)
+  db.act(owner,3,'message',{...b,text:'Tambahan bukti'})
+  assert.throws(()=>db.act(finder,3,'approve',{...b,reason:'Sesuai',version:0}))
+  db.act(finder,3,'approve',{...b,reason:'Tanda cocok',version:1})
+  assert.throws(()=>db.act(finder,3,'accept',b))
+  assert.throws(()=>db.act(finder,3,'handover',{...b,code:'123456'}))
+  db.act(owner,3,'accept',b)
+  assert.equal(item(finder).claims[0].code,undefined)
+  assert.throws(()=>db.act(owner,3,'handover',{...b,code:item(owner).claims[0].code}))
+  for(let j=0;j<5;j++)assert.throws(()=>db.act(finder,3,'handover',{...b,code:'wrong'}))
+  assert.throws(()=>db.act(finder,3,'handover',{...b,code:item(owner).claims[0].code}))
+  db.act(owner,3,'renew',b)
+  const code=item(owner).claims[0].code
+  db.act(finder,3,'handover',{...b,code})
+  assert.equal(item(owner).status,'Dikembalikan')
+  assert.throws(()=>db.act(finder,3,'handover',{...b,code}))
+  assert.equal(item(owner).claims[0].code,undefined)
+})
+test('persaingan dan keberatan membekukan persetujuan. Dua menit untuk menyanggah',t=>{
+  const {db,finder,owner,other,admin,item}=setup()
+  t.mock.method(Date,'now',()=>1000000)
+  db.act(owner,3,'claim',{evidence:'Detail pertama'})
+  const a=item(owner).claims[0]
+  db.act(finder,3,'approve',{claim:a.id,version:0,reason:'Tampak sesuai'})
+  db.act(other,3,'claim',{evidence:'Detail kedua'})
+  const b=item(other).claims[0]
+  function decide(who,action,c){db.act(who,3,action,{claim:c.id,version:item(who).claims.find(x=>x.id===c.id).version,reason:'Hasil pemeriksaan ciri khusus'})}
+  assert.equal(item(owner).claims.length,1)
+  assert.equal(item(admin).claims.length,2)
+  assert.equal(item(owner).claims[0].state,'Menunggu')
+  assert.throws(()=>decide(finder,'approve',a))
+  assert.throws(()=>decide(admin,'approve',a))
+  decide(admin,'reject',a);decide(admin,'approve',b)
+  assert.throws(()=>db.act(other,3,'accept',{claim:b.id}))
+  db.act(owner,3,'appeal',{claim:a.id,reason:'Saya memiliki bukti tambahan'})
+  assert.equal(item(other).claims[0].state,'Menunggu')
+  decide(admin,'reject',a);decide(admin,'approve',b)
+  assert.throws(()=>db.act(owner,3,'appeal',{claim:a.id,reason:'Lagi'}))
+  Date.now.mock.mockImplementation(()=>1120001)
+  db.act(other,3,'accept',{claim:b.id})
+  assert.ok(item(other).claims[0].code)
+})
+test('akun, aktivasi, laporan terkait, pengiriman ulang, moderasi dan reset',()=>{
+  const {db,admin,owner,staff,item}=setup()
+  assert.throws(()=>db.auth('demo',{id:'kebersihan'}))
+  assert.throws(()=>db.activate(owner,'kebersihan'))
+  db.activate(admin,'kebersihan');assert.ok(db.auth('demo',{id:'kebersihan'}).token)
+  const reg={nim:'123',email:'demo@example.test',password:'dummy1234',name:'Demo'}
+  const session=db.auth('register',reg)
+  assert.equal(db.user(session.token).role,'user')
+  assert.throws(()=>db.auth('register',reg))
+  assert.throws(()=>db.auth('login',{login:'123',password:'salah'}))
+  assert.ok(db.auth('login',{login:'123',password:reg.password}).token)
+  db.logout(session.token);assert.equal(db.user(session.token),undefined)
+  const body={type:'temuan',cat:'Dompet',name:'Dompet',loc:'Perpus',color:'Biru',date:'2026-12-01',secret:'Ciri privat',linkedLost:2,requestId:'satu'}
+  const first=db.create(staff,body);assert.equal(first.id,db.create(staff,body).id)
+  assert.equal(item(staff,first.id).secret,'Ciri privat')
+  assert.equal(item(owner,first.id).secret,undefined)
+  assert.ok(db.snapshot(owner).notices.some(n=>n.item===first.id))
+  assert.throws(()=>db.act(admin,first.id,'archive',{reason:'Sembunyikan'}))
+  db.act(admin,4,'archive',{reason:'Laporan ganda'})
+  assert.equal(item(owner,4),undefined)
+  assert.equal(createStore().snapshot(null).items.length,6)
+})
+test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
+  const socketPath=process.platform==='win32'?'\\\\.\\pipe\\findback-'+randomUUID():join(tmpdir(),'findback-'+randomUUID()+'.sock')
+  const server=createApi().listen(socketPath)
+  try{
+    await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject)})
+    const call=(path,method='GET',body,token)=>new Promise((resolve,reject)=>{
+      const req=http.request({socketPath,path,method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})}},res=>{
+        let data='';res.setEncoding('utf8');res.on('data',chunk=>{data+=chunk})
+        res.on('end',()=>resolve({status:res.statusCode,json:()=>JSON.parse(data)}))
+      })
+      req.on('error',reject);req.end(body?JSON.stringify(body):undefined)
+    })
+    assert.equal((await call('/items/3/claim','POST',{evidence:'x'})).status,401)
+    const {token} = await (await call('/sessions/demo','POST',{id:'nia'})).json()
+    assert.equal((await call('/items/3/claim','POST',{evidence:'Kunci berciri khusus'},token)).status,204)
+    const own=await (await call('/state','GET',null,token)).json()
+    assert.equal(own.items.find(i=>i.id===3).claims.length,1)
+    const pub=await (await call('/state')).json()
+    assert.equal(pub.items.find(i=>i.id===3).claims.length,0)
+  }finally{server.closeAllConnections();server.close()}
+})

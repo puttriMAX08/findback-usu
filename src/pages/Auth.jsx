@@ -1,35 +1,26 @@
-import { useNavigate, Link } from 'react-router-dom'
+import { Link,useNavigate } from 'react-router-dom'
 
-export function Login({ setRole }) {
-  const nav = useNavigate()
-  const go = (r, to) => { setRole(r); nav(to) }
-  return (
-    <form className="box narrow" onSubmit={(e) => { e.preventDefault(); go('user', '/') }}>
-      <h1>Masuk</h1>
-      <label>NIM / Email</label><input required placeholder="251401xxx" />
-      <label>Kata sandi</label><input required type="password" />
-      <div className="row" style={{ marginTop: 16 }}><button className="btn">Masuk</button><Link to="/daftar">Belum punya akun?</Link></div>
-      <p className="note" style={{ marginTop: 16 }}>Mode demo, pilih peran:</p>
-      <div className="row">
-        <button type="button" className="btn alt sm" onClick={() => go('user', '/')}>Mahasiswa</button>
-        <button type="button" className="btn alt sm" onClick={() => go('staff', '/petugas')}>Petugas</button>
-        <button type="button" className="btn alt sm" onClick={() => go('admin', '/admin')}>Admin</button>
-      </div>
-    </form>
-  )
+const demoAccounts=[['ari','Ari · Penemu'],['nia','Nia · Mahasiswa'],['bima','Bima · Mahasiswa'],['satpam','Satpam'],['kebersihan','Petugas Kebersihan'],['admin','Admin']]
+export function Login({login}) {
+  const nav=useNavigate()
+  async function go(mode,data){
+    const u=await login(mode,data)
+    if(u)nav(u.role==='staff'?'/petugas':u.role==='admin'?'/admin':'/')
+  }
+  return <form className="box narrow" onSubmit={e=>{e.preventDefault();go('login',Object.fromEntries(new FormData(e.currentTarget)))}}>
+    <small className="eyebrow accent">Portal FindBack USU</small><h1>Masuk</h1>
+    <label>NIM / email<input name="login" required/></label><label>Kata sandi<input name="password" type="password" required/></label>
+    <div className="row"><button className="btn">Masuk</button><Link to="/daftar">Daftar akun percobaan</Link></div>
+    <p className="note">Untuk simulasi, pilih identitas dummy. Gunakan tab terpisah untuk mencoba dua pihak secara bersamaan.</p>
+    <div className="row">{demoAccounts.map(([id,name])=><button type="button" className="btn alt sm" key={id} onClick={()=>go('demo',{id})}>{name}</button>)}</div>
+  </form>
 }
-
-export function Register({ setRole }) {
-  const nav = useNavigate()
-  return (
-    <form className="box narrow" onSubmit={(e) => { e.preventDefault(); setRole('user'); nav('/') }}>
-      <h1>Daftar</h1>
-      <label>Nama lengkap</label><input required />
-      <label>NIM</label><input required />
-      <label>Email</label><input required type="email" />
-      <label>Kata sandi</label><input required type="password" />
-      <button className="btn" style={{ marginTop: 16 }}>Buat akun</button>
-      <p className="note" style={{ marginTop: 16 }}>Akun petugas dibuat atau disetujui oleh admin.</p>
-    </form>
-  )
+export function Register({login}) {
+  const nav=useNavigate()
+  return <form className="box narrow" onSubmit={async e=>{e.preventDefault();if(await login('register',Object.fromEntries(new FormData(e.currentTarget))))nav('/')}}>
+    <small className="eyebrow accent">Akun mahasiswa dummy</small><h1>Daftar</h1><p className="note">Gunakan identitas dan kata sandi percobaan. Akun dihapus saat server dimulai ulang.</p>
+    <label>Nama lengkap<input name="name" required/></label><label>NIM<input name="nim" pattern="[0-9]+" required/></label>
+    <label>Email<input name="email" type="email" required/></label><label>Kata sandi (minimal 8 karakter)<input name="password" type="password" minLength={8} required/></label>
+    <button className="btn">Buat akun</button>
+  </form>
 }
