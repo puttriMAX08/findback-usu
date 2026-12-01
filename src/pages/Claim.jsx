@@ -1,57 +1,37 @@
+import PhotoInput from '../components/PhotoInput'
 import { useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { Need } from '../components/Layout'
+import { Link,useNavigate,useParams,useSearchParams } from 'react-router-dom'
 
-export function Claim({ role, items, upd }) {
-  const { id } = useParams(), nav = useNavigate()
-  const it = items.find((i) => i.id == id)
-  const submit = (e) => {
-    e.preventDefault()
-    upd(id, { status: 'Klaim diproses', log: [...it.log, 'Klaim diajukan, menunggu verifikasi'] })
-    nav(`/klaim/${id}/chat`)
-  }
-  if (!it) return <p>Barang tidak ditemukan.</p>
-  return (
-    <Need role={role} roles={['user']}>
-      <form className="box narrow" onSubmit={submit}>
-        <h1>Ajukan klaim</h1><p className="meta">{it.name} · {it.loc}</p>
-        <label>Sebutkan ciri khusus barang</label><textarea required rows="3" />
-        <label>Isi atau tanda lain yang hanya diketahui pemilik</label><textarea required rows="3" />
-        <label>Bukti pendukung (opsional)</label><input type="file" />
-        <p className="note">Jika ada beberapa klaim, penilaian berdasarkan bukti, bukan urutan pengajuan.</p>
-        <button className="btn" style={{ marginTop: 16 }}>Kirim klaim</button>
-      </form>
-    </Need>
-  )
+export function Claim({items,act}) {
+  const [attachment,setAttachment]=useState()
+  const {id}=useParams(),nav=useNavigate(),item=items.find(i=>i.id==id)
+  if(!item?.canClaim)return <p>Klaim baru tidak tersedia. <Link to={'/barang/'+id}>Lihat detail barang</Link></p>
+  return <form className="box narrow" onSubmit={async e=>{
+    e.preventDefault();const evidence=new FormData(e.currentTarget).get('evidence')
+    if(await act(id,'claim',{evidence,attachment}))nav('/barang/'+id)
+  }}><h1>Ajukan klaim</h1><p>{item.name} · {item.loc}</p>
+    <label>Bukti kepemilikan<textarea name="evidence" rows="5" maxLength={1000} required placeholder="Jelaskan isi, tanda khusus, atau detail yang hanya diketahui pemilik."/></label>
+    <PhotoInput label="Foto bukti (privat, opsional)" onChange={setAttachment}/><p className="note">Jika beberapa orang mengajukan klaim, admin akan membandingkan bukti masing-masing.</p><button className="btn">Kirim klaim</button></form>
 }
 
-export function Chat({ role, items, upd }) {
-  const { id } = useParams(), nav = useNavigate()
-  const it = items.find((i) => i.id == id)
-  const [msgs, setMsgs] = useState([{ me: false, t: 'Halo, tolong jelaskan ciri khusus barangnya ya.' }])
-  const [t, setT] = useState('')
-  const send = (text, me = true) => text.trim() && setMsgs((m) => [...m, { me, t: text }])
-  const decide = (ok) => {
-    upd(id, { status: ok ? 'Klaim disetujui' : 'Dititipkan ke petugas', log: [...it.log, ok ? 'Klaim disetujui' : 'Klaim ditolak: ' + t] })
-    send(ok ? 'Klaim disetujui. Silakan ambil barang di lokasi yang disepakati.' : 'Klaim ditolak: ' + t)
-    setT('')
-  }
-  if (!it) return <p>Barang tidak ditemukan.</p>
-  return (
-    <Need role={role} roles={['user', 'staff']}>
-      <div className="box narrow">
-        <h1>Chat klaim</h1><p className="meta">{it.name} · {it.status}</p>
-        <div className="chat">{msgs.map((m, i) => <div key={i} className={'msg' + (m.me ? ' me' : '')}>{m.t}</div>)}</div>
-        <form className="row" onSubmit={(e) => { e.preventDefault(); send(t); setT('') }}>
-          <input style={{ flex: 1 }} placeholder="Tulis pesan" value={t} onChange={(e) => setT(e.target.value)} /><button className="btn">Kirim</button>
-        </form>
-        {role === 'staff' && it.status === 'Klaim diproses' && <div className="row" style={{ marginTop: 12 }}>
-          <button className="btn alt sm" onClick={() => send('Mohon kirim bukti tambahan.')}>Minta bukti</button>
-          <button className="btn sm" onClick={() => decide(true)}>Setujui</button>
-          <button className="btn alt sm" disabled={!t.trim()} onClick={() => decide(false)}>Tolak (isi alasan)</button></div>}
-        {it.status === 'Klaim disetujui' && <button className="btn" style={{ marginTop: 12 }} onClick={() => nav(`/serah-terima/${id}`)}>Lanjut ke serah terima</button>}
-        <p className="note" style={{ marginTop: 12 }}>Chat ini tidak membutuhkan nomor WhatsApp pribadi.</p>
-      </div>
-    </Need>
-  )
+export function Chat({items,act}) {
+  const {id}=useParams(),[query]=useSearchParams(),item=items.find(i=>i.id==id)
+  const claim=item?.claims.find(c=>c.id===query.get('klaim'))
+  const [text,setText]=useState(''),[reason,setReason]=useState('')
+  if(!claim)return <p>Klaim tidak tersedia untuk akun ini. <Link to={'/barang/'+id}>Kembali ke barang</Link></p>
+  const closed=item.status==='Dikembalikan'
+  async function decide(action){if(await act(id,action,{claim:claim.id,reason,version:claim.version}))setReason('')}
+  return <div className="box narrow"><small className="eyebrow">{claim.state}</small><h1>Verifikasi klaim</h1><Link to={'/barang/'+id}>{item.name}</Link>
+    <h2>Bukti pengaju</h2><p>{claim.evidence}</p>{claim.attachment && <img className="evidence-photo" src={claim.attachment} alt="Foto bukti kepemilikan"/>}{item.secret && <p className="note">Catatan rahasia penemu · {item.secret}</p>}
+    {claim.reason && <p><b>Alasan keputusan terakhir</b><br/>{claim.reason}</p>}
+    {claim.appeal && <p><b>Keberatan pengaju</b><br/>{claim.appeal}</p>}
+    <h2>Chat klaim</h2><div className="chat">{!claim.messages.length && <p className="meta">Belum ada pesan.</p>}{claim.messages.map((m,k)=><div className="msg" key={k}><strong>{m.by}</strong><br/>{m.text}<small className="meta">{m.time}</small></div>)}</div>
+    {!closed && <form className="row" onSubmit={async e=>{e.preventDefault();if(await act(id,'message',{claim:claim.id,text}))setText('')}}>
+      <input aria-label="Pesan" placeholder="Tulis pesan atau minta bukti tambahan" required maxLength={1000} value={text} onChange={e=>setText(e.target.value)}/><button className="btn">Kirim pesan</button></form>}
+    {!closed && item.reviewer && claim.state==='Menunggu' && <section><h2>Keputusan verifikasi</h2>
+      <label>Alasan berdasarkan bukti<textarea value={reason} onChange={e=>setReason(e.target.value)} maxLength={1000}/></label>
+      <div className="row"><button className="btn" disabled={!reason.trim()} onClick={()=>decide('approve')}>Setujui klaim</button><button className="btn alt" disabled={!reason.trim()} onClick={()=>decide('reject')}>Tolak klaim</button></div></section>}
+    {!closed && claim.mine && claim.state==='Ditolak' && !claim.appeal && !item.handoverStarted && <section>{item.appealUntil>Date.now() && <p className="note">Serah terima ditahan hingga {new Date(item.appealUntil).toLocaleTimeString('id-ID')}. Kamu dapat meminta admin meninjau keputusan.</p>}<label>Alasan keberatan untuk admin<textarea value={reason} onChange={e=>setReason(e.target.value)}/></label><button className="btn alt" disabled={!reason.trim()} onClick={()=>decide('appeal')}>Ajukan keberatan</button></section>}
+    {!closed && claim.state==='Disetujui' && (claim.mine || item.holds) && <p><Link className="btn" to={'/serah-terima/'+id}>Lanjut ke serah terima</Link></p>}
+  </div>
 }

@@ -1,28 +1,13 @@
-import { useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { Need } from '../components/Layout'
+import { Link,useParams,useNavigate } from 'react-router-dom'
 
-export default function Handover({ role, items, upd }) {
-  const { id } = useParams(), nav = useNavigate()
-  const it = items.find((i) => i.id == id)
-  const [code] = useState(() => String(Math.floor(100000 + Math.random() * 900000)))
-  const [checked, setChecked] = useState(false), [input, setInput] = useState(''), [a, setA] = useState(false), [b, setB] = useState(false)
-  const finish = () => { upd(id, { status: 'Dikembalikan', log: [...it.log, 'Barang dikembalikan ke pemilik'] }); nav(`/barang/${id}`) }
-  if (!it) return <p>Barang tidak ditemukan.</p>
-  return (
-    <Need role={role} roles={['user', 'staff']}>
-      <div className="two">
-        <div className="box"><h2>1. Pemilik</h2>
-          <p>Periksa barang secara langsung. Setelah sesuai, minta kode pengambilan.</p>
-          {!checked ? <button className="btn" onClick={() => setChecked(true)}>Barang sudah saya periksa</button> : <div className="code">{code}</div>}
-          <label className="inline"><input type="checkbox" checked={a} onChange={(e) => setA(e.target.checked)} />Saya sudah menerima barang</label></div>
-        <div className="box"><h2>2. Penemu / Petugas</h2>
-          <label>Masukkan kode dari pemilik</label><input value={input} onChange={(e) => setInput(e.target.value)} maxLength={6} />
-          <p className="meta">{input.length === 6 && (input === code ? 'Kode sesuai' : 'Kode tidak sesuai')}</p>
-          <label className="inline"><input type="checkbox" checked={b} onChange={(e) => setB(e.target.checked)} />Saya sudah menyerahkan barang</label></div>
-      </div>
-      <p className="note" style={{ margin: '16px 0' }}>Kode hanya membantu pencatatan, tidak menggantikan pemeriksaan fisik barang.</p>
-      <button className="btn" disabled={!(checked && input === code && a && b)} onClick={finish}>Selesaikan pengembalian</button>
-    </Need>
-  )
+export default function Handover({items,act}) {
+  const {id}=useParams(), nav=useNavigate(),item=items.find(i=>i.id==id)
+  const claim=item?.claims.find(c=>c.state==='Disetujui')
+  if(!claim || !(claim.mine || item.holds) || item.status==='Dikembalikan')return <p>Serah terima tidak tersedia. <Link to={'/barang/'+id}>Detail barang</Link></p>
+  return <div className="box narrow"><small className="eyebrow">{claim.mine?'Pemilik':'Penyimpan'}</small><h1>Serah terima</h1><p>{item.name} · {item.loc}</p>
+    {claim.mine ? claim.pickup ? <><p>Berikan kode kepada penyimpan yang telah menyerahkan barang.</p><div className="code">{claim.code}</div>{claim.locked && <button className="btn" onClick={()=>act(id,'renew',{claim:claim.id})}>Perbarui kode terkunci</button>}</>
+      : <><p>Temui penyimpan di lokasi yang disepakati. Konfirmasikan hanya setelah kamu memeriksa dan menerima barang secara langsung.</p>{claim.waitUntil>Date.now() && <p className="note">Masa keberatan berlangsung hingga {new Date(claim.waitUntil).toLocaleTimeString('id-ID')}. Setelah itu penerimaan dapat dikonfirmasi.</p>}<button className="btn" disabled={claim.waitUntil>Date.now()} onClick={()=>act(id,'accept',{claim:claim.id})}>Saya sudah memeriksa dan menerima barang</button></>
+    : claim.pickup ? <form onSubmit={async e=>{e.preventDefault();const code=new FormData(e.currentTarget).get('code');if(await act(id,'handover',{claim:claim.id,code}))nav('/barang/'+id)}}>
+      <label>Kode pengambilan dari pemilik<input required name="code" pattern="[0-9]{6}" maxLength={6} inputMode="numeric"/></label><button className="btn">Konfirmasi barang telah diserahkan</button></form>
+    : <p className="note">Menunggu pemilik memeriksa dan menerima barang. Halaman diperbarui otomatis.</p>}</div>
 }
