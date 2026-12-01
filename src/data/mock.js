@@ -1,5 +1,5 @@
 // Data contoh
-export const CATS = ['Dompet', 'Kunci', 'Kartu', 'Elektronik', 'Payung', 'Lainnya']
+export const CATS = ['Dompet', 'Kunci', 'Kartu', 'Elektronik', 'Payung', 'Botol Minum', 'Lainnya']
 export const seed = [
   { id: 1, type: 'temuan', name: 'Dompet kulit hitam', cat: 'Dompet', color: 'Hitam', loc: 'Pendopo Fasilkom-TI', date: '2026-11-28', status: 'Dititipkan ke petugas', holder: 'petugas', keeper: 'Satpam', code: 'FB-4821', owner: '', desc: 'Ditemukan di dalam area pendopo.', log: ['28 Nov 10.15 - Laporan temuan dibuat', '28 Nov 11.00 - Diterima Satpam'] },
   { id: 2, type: 'hilang', name: 'Dompet cokelat', cat: 'Dompet', color: 'Cokelat', loc: 'Perpustakaan USU', date: '2026-11-27', status: 'Dicari', holder: '', owner: 'saya', desc: 'Terakhir terlihat di rak lantai 2.', log: ['27 Nov 15.30 - Laporan kehilangan dibuat'] },

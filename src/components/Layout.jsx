@@ -1,7 +1,7 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom'
-import { Search, Bell, User, LogOut, Wallet, Key, CreditCard, Smartphone, Umbrella, Package } from 'lucide-react'
+import { Search, Bell, User, LogOut, Wallet, Key, CreditCard, Smartphone, Umbrella, Package, GlassWater } from 'lucide-react'
 
-const icons = { Dompet: Wallet, Kunci: Key, Kartu: CreditCard, Elektronik: Smartphone, Payung: Umbrella, Lainnya: Package }
+const icons = { Dompet: Wallet, Kunci: Key, Kartu: CreditCard, Elektronik: Smartphone, Payung: Umbrella, 'Botol Minum': GlassWater, Lainnya: Package }
 export const CatIcon = ({ cat, size = 32 }) => { const I = icons[cat] || Package; return <I size={size} /> }
 
 export function Navbar({ role, setRole }) {
