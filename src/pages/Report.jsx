@@ -29,20 +29,26 @@ export default function Report({ role, create, staffOptions }) {
   )
   return (
     <Need role={role} roles={['user', 'staff']}>
-      <form className="box narrow" onSubmit={submit}>
-        <h1>{role === 'staff' ? 'Catat barang titipan' : found ? 'Lapor barang temuan' : 'Lapor barang hilang'}</h1>
-        {found && query.get('hilang') && <p className="note">Temuan ini akan dihubungkan ke laporan kehilangan #{query.get('hilang')}.</p>}<label>Nama barang</label><input required value={f.name} onChange={set('name')} />
-        <label>Kategori</label><select value={f.cat} onChange={set('cat')}>{CATS.map((c) => <option key={c}>{c}</option>)}</select>
-        <label>Warna</label><input required value={f.color} onChange={set('color')} />
-        <label>{found ? 'Lokasi ditemukan' : 'Lokasi terakhir'}</label><select value={lokPilih} onChange={e=>setLokPilih(e.target.value)}>{LOKASI_PRESET.map(l=><option key={l}>{l}</option>)}<option value="lain">Lokasi lain...</option></select>
-        <input required={lokPilih==='lain'} style={{marginTop:8}} placeholder={lokPilih==='lain' ? 'Tulis lokasi' : 'Detail lokasi, mis. Lab Pemrograman 2, meja dekat pintu (opsional)'} value={lokDetail} onChange={e=>setLokDetail(e.target.value)} />
-        <label>{found ? 'Tanggal ditemukan' : 'Perkiraan waktu hilang'}</label><input required type="date" value={f.date} onChange={set('date')} />
-        <label>Deskripsi umum (tampil ke publik)</label><textarea rows="2" value={f.desc} onChange={set('desc')} />
-        <label>Ciri khusus (rahasia, hanya untuk verifikasi)</label><textarea required={found} rows="2" value={f.secret} onChange={set('secret')} />
-
-        <PhotoInput label="Foto umum barang (opsional)" onChange={setPhoto}/>{found && role !== 'staff' && <label className="inline"><input type="checkbox" checked={f.titip} onChange={set('titip')} />Titipkan ke satpam atau petugas Fasilkom-TI</label>}
-        {found && role !== 'staff' && f.titip && <select value={f.to} onChange={set('to')}>{staffOptions.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>}
-        <button className="btn" style={{ marginTop: 16 }}>Kirim laporan</button>
+      <form className="box report-form" onSubmit={submit}>
+        <h1>{role === 'staff' && found ? 'Catat barang temuan' : found ? 'Lapor barang temuan' : 'Lapor barang hilang'}</h1>
+        {found && query.get('hilang') && <p className="note">Terhubung ke laporan kehilangan #{query.get('hilang')}.</p>}
+        <fieldset><legend>Informasi barang</legend>
+          <label>Nama barang<input required value={f.name} onChange={set('name')}/></label>
+          <div className="field-pair"><label>Kategori<select value={f.cat} onChange={set('cat')}>{CATS.map(c=><option key={c}>{c}</option>)}</select></label>
+          <label>Warna<input required value={f.color} onChange={set('color')}/></label></div>
+          <label>Deskripsi publik<textarea rows="2" value={f.desc} onChange={set('desc')}/></label>
+          <PhotoInput label="Foto barang (opsional)" onChange={setPhoto}/>
+        </fieldset>
+        <fieldset><legend>Tempat dan waktu</legend><div className="field-pair">
+          <label>{found?'Lokasi ditemukan':'Lokasi terakhir'}<select value={lokPilih} onChange={e=>setLokPilih(e.target.value)}>{LOKASI_PRESET.map(l=><option key={l}>{l}</option>)}<option value="lain">Lokasi lain</option></select></label>
+          <label>{found?'Tanggal ditemukan':'Perkiraan tanggal hilang'}<input required type="date" value={f.date} onChange={set('date')}/></label></div>
+          <label>{lokPilih==='lain'?'Nama lokasi':'Detail lokasi (opsional)'}<input required={lokPilih==='lain'} placeholder="Misalnya, meja dekat pintu lab" value={lokDetail} onChange={e=>setLokDetail(e.target.value)}/></label>
+        </fieldset>
+        <fieldset><legend>Verifikasi kepemilikan</legend><label>Ciri khusus barang<textarea required={found} rows="2" value={f.secret} onChange={set('secret')}/></label>
+          <small>Ciri ini hanya digunakan saat memeriksa klaim.</small>
+          {found && role!=='staff' && <label className="inline"><input type="checkbox" checked={f.titip} onChange={set('titip')}/>Titipkan kepada petugas fakultas</label>}
+          {found && role!=='staff' && f.titip && <label>Petugas penerima<select value={f.to} onChange={set('to')}>{staffOptions.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
+        </fieldset><div className="form-end"><Link to={role==='staff'?'/petugas':'/'}>Batal</Link><button className="btn">Kirim laporan</button></div>
       </form>
     </Need>
   )

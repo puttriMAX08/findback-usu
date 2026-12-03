@@ -13,7 +13,7 @@ export function createApi(store = createStore()) {
   api.use(express.json({limit:'220kb'}))
   api.get('/state',(req,res)=>res.json(store.snapshot(req.actor)))
   api.post('/sessions/:mode',(req,res)=>{
-    if(!['demo','login','register'].includes(req.params.mode))return res.sendStatus(404)
+    if(!['login','register'].includes(req.params.mode))return res.sendStatus(404)
     res.json(store.auth(req.params.mode,req.body || {}))
   })
   api.use((req,res,next)=>req.actor?next():res.status(401).json({error:'Masuk kembali untuk melanjutkan.'}))

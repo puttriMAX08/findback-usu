@@ -1,0 +1,59 @@
+import { AREA, inArea } from '../src/data/lokasi.js'
+
+const DAY = 86400000
+export const services = {
+  satpam: {name:'Pos Satpam Fasilkom-TI', location:'Pos keamanan fakultas'},
+  kebersihan: {name:'Layanan Kebersihan Fasilkom-TI', location:'Ruang petugas kebersihan'},
+}
+export const personal = u => ['user','staff'].includes(u?.role)
+export const inArchive = i => Boolean(i.returned || i.inactive)
+export function hasTransaction(items, lost) {
+  return items.some(i=>i.linkedLost===lost.id && !i.archived && !i.returned &&
+    (i.target || i.claims.some(c=>c.state!=='Ditolak')))
+}
+
+export function matching(lost, found) {
+  if (lost.type!=='hilang' || found.type!=='temuan' || lost.cat!==found.cat ||
+      lost.author===found.author || inArchive(lost) || inArchive(found) || lost.archived || found.archived) return []
+  const reasons=['kategori']
+  if(lost.color.toLowerCase()===found.color.toLowerCase()) reasons.push('warna')
+  if(AREA.some(a=>inArea(lost.loc,a.id) && inArea(found.loc,a.id))) reasons.push('area')
+  if(Math.abs(Date.parse(lost.date)-Date.parse(found.date))<=3*DAY) reasons.push('tanggal berdekatan')
+  const words = text => text.toLowerCase().match(/[\p{L}\d]{4,}/gu) || []
+  const wordsFound=new Set(words(found.name+' '+found.desc))
+  if(words(lost.name+' '+lost.desc).some(w=>wordsFound.has(w))) reasons.push('nama atau deskripsi')
+  return reasons
+}
+
+export function updateDeadlines(items,notify,record) {
+  const now=Date.now()
+  for(const i of items){
+    if(i.archived || inArchive(i))continue
+    if(i.type==='hilang'){
+      if(hasTransaction(items,i))continue
+      const age=(now-i.lastActivity)/DAY
+      if(age>=30){
+        i.inactive=true
+        record(i,'Laporan kehilangan diarsipkan setelah 30 hari tanpa pembaruan')
+        notify(i.author,i,'Laporan kehilangan masuk arsip. Aktifkan kembali jika barang masih dicari.')
+      }else{
+        const day=age>=14?14:age>=7?7:0
+        if(day>(i.reminded || 0)){i.reminded=day;notify(i.author,i,'Sudah '+day+' hari. Konfirmasi apakah barang masih dicari.')}
+      }
+    }else{
+      for(const c of i.claims){
+        if(c.state!=='Menunggu')continue
+        const hours=(now-c.waitSince)/(DAY/24)
+        const threshold=hours>=72?72:hours>=48?48:hours>=24?24:0
+        if(threshold<=(c.reminder || 0))continue
+        c.reminder=threshold
+        if(threshold===72){
+          i.arbitration=true
+          record(i,'Klaim tertunda diteruskan ke admin')
+          notify('admin',i,'Klaim belum diputus setelah 72 jam.')
+          notify(c.actor,i,'Klaimmu diteruskan ke admin.')
+        }else notify(i.arbitration?'admin':i.custodian,i,'Klaim menunggu pemeriksaan selama '+threshold+' jam.')
+      }
+    }
+  }
+}
