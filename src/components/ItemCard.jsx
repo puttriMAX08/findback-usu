@@ -12,12 +12,20 @@ export function ItemArt({item}) {
   </div>
 }
 
+const DAY = 86400000
+function ago(date) {
+  const d = Math.round((new Date().setHours(0,0,0,0) - new Date(date + 'T00:00:00')) / DAY)
+  return d <= 0 ? 'Hari ini' : d === 1 ? 'Kemarin' : d < 7 ? d + ' hari lalu' : null
+}
+const statusClass = (s) => /dikembalikan/i.test(s) ? 'done' : /dicari/i.test(s) ? 'seek' : 'hold'
+
 export default function ItemCard({ item }) {
   return <Link to={'/barang/' + item.id} className="card">
     <ItemArt item={item}/>
     <div className="info"><small className="eyebrow">{item.cat}</small><h3>{item.name}</h3>
       <div className="meta"><MapPin size={14}/>{item.loc}</div>
-      <div className="card-foot"><span className="meta"><CalendarDays size={14}/>{new Date(item.date+'T00:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})}</span><span className="item-status">{item.status}</span></div>
+      {item.desc && <p className="snippet">{item.desc}</p>}
+      <div className="card-foot"><span className="meta"><CalendarDays size={14}/>{ago(item.date) || new Date(item.date+'T00:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})}</span><span className={'item-status ' + statusClass(item.status)}>{item.status}</span></div>
 
     </div></Link>
 }

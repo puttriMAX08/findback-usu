@@ -1,8 +1,8 @@
 import { useRef } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
-import { ArrowUpRight, BookOpen, X, Landmark, PackageSearch, LogIn, Bell, User, LogOut, Wallet, Key, CreditCard, Smartphone, Umbrella, Package, GlassWater } from 'lucide-react'
+import { ArrowUpRight, BookOpen, X, Landmark, PackageSearch, LogIn, Bell, User, LogOut, Wallet, Key, CreditCard, Smartphone, Umbrella, Package, GlassWater, Laptop, Shirt } from 'lucide-react'
 
-const icons = { Dompet: Wallet, Kunci: Key, Kartu: CreditCard, Elektronik: Smartphone, Payung: Umbrella, 'Botol Minum': GlassWater, Lainnya: Package }
+const icons = { Dompet: Wallet, Kunci: Key, Kartu: CreditCard, Elektronik: Smartphone, Payung: Umbrella, 'Botol Minum': GlassWater, 'Laptop & Aksesori': Laptop, 'Jaket & Almamater': Shirt, Lainnya: Package }
 export const CatIcon = ({ cat, size = 32 }) => { const Icon = icons[cat] || Package; return <Icon size={size} /> }
 export const roles = { user: 'Mahasiswa', staff: 'Petugas', admin: 'Admin' }
 
@@ -10,9 +10,9 @@ export function Navbar({ role, user, logout }) {
   const nav = useNavigate()
   const guide = useRef(null)
   return <>
-    <div className="utility"><div className="wrap"><span><Landmark size={14}/>Universitas Sumatera Utara</span><button onClick={() => guide.current.showModal()}>Panduan layanan <ArrowUpRight size={13}/></button></div></div>
+    <div className="utility"><div className="wrap"><span><Landmark size={14}/>Fasilkom-TI Universitas Sumatera Utara</span><button onClick={() => guide.current.showModal()}>Panduan layanan <ArrowUpRight size={13}/></button></div></div>
     <header className="nav"><div className="bar wrap">
-      <Link to="/" className="logo"><span className="brandmark"><PackageSearch size={28}/></span><span>FindBack <em>USU</em><small>Portal Barang Hilang &amp; Temuan</small></span></Link>
+      <Link to="/" className="logo"><span className="brandmark"><PackageSearch size={28}/></span><span>FindBack <em>Fasilkom-TI</em><small>Barang Hilang &amp; Temuan · Ilmu Komputer &amp; TI</small></span></Link>
       <nav aria-label="Navigasi utama">
         <NavLink to="/" end>Beranda</NavLink>
         {role === 'user' && <>
@@ -26,7 +26,7 @@ export function Navbar({ role, user, logout }) {
       </nav>
       {role && <span className="session-name">{user.name}</span>}{role ? <button className="btn sm alt" onClick={async () => { if(await logout()) nav('/') }}><LogOut size={16}/>Keluar</button> : <Link className="btn sm" to="/masuk"><LogIn size={16}/>Masuk</Link>}
     </div></header>
-    <dialog ref={guide} className="guide"><div className="row"><BookOpen/><h2>Panduan layanan</h2><button aria-label="Tutup panduan" onClick={() => guide.current.close()}><X/></button></div><ol><li><b>Cari barang.</b> Telusuri laporan berdasarkan nama, lokasi, kategori, atau tanggal.</li><li><b>Buat laporan.</b> Masuk sebagai mahasiswa untuk melaporkan barang hilang atau temuan.</li><li><b>Ajukan klaim.</b> Buka detail barang temuan, jelaskan ciri khusus, lalu ikuti verifikasi dan serah terima.</li></ol></dialog>
+    <dialog ref={guide} className="guide"><div className="row"><BookOpen/><h2>Panduan layanan</h2><button aria-label="Tutup panduan" onClick={() => guide.current.close()}><X/></button></div><ol><li><b>Cari barang.</b> Telusuri laporan berdasarkan nama, area Fasilkom-TI (pendopo, lab, ruang kelas, croner), kategori, atau tanggal.</li><li><b>Buat laporan.</b> Masuk sebagai mahasiswa untuk melaporkan barang hilang atau temuan.</li><li><b>Ajukan klaim.</b> Buka detail barang temuan, jelaskan ciri khusus, lalu ikuti verifikasi dan serah terima.</li></ol></dialog>
   </>
 }
 

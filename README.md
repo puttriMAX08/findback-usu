@@ -1,4 +1,4 @@
-# FindBack USU
+# FindBack Fasilkom-TI
 
 Prototipe barang hilang dan temuan kampus. React dan Express berjalan dalam satu proses lokal. Setiap proses memulai enam laporan contoh dan akun demo baru. Seluruh perubahan tersimpan di RAM selama proses berjalan.
 

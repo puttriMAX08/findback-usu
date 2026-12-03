@@ -8,7 +8,7 @@ export function Profile({ role, items, user }) {
   return (
     <Need role={role} roles={['user']}>
       <div className="two">
-        <div className="box identity"><small className="eyebrow">Akun mahasiswa</small><h1>Profil</h1><p>{user?.name}<br /><span className="meta">Mahasiswa USU</span></p></div>
+        <div className="box identity"><small className="eyebrow">Akun mahasiswa</small><h1>Profil</h1><p>{user?.name}<br /><span className="meta">Mahasiswa Fasilkom-TI</span></p></div>
         <div className="box"><h2>Riwayat aktivitas</h2>
           <ul className="log">{mine.flatMap((i) => i.log.map((l) => <li key={i.id + l}>{l} ({i.name})</li>))}</ul></div>
       </div>
