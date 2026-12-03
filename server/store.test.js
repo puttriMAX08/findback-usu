@@ -7,9 +7,10 @@ import assert from 'node:assert/strict'
 import { createStore } from './store.js'
 import { createApi } from './api.js'
 
+const credentials = id => ({login:id+'@findback.test',password:'Kampus-'+id+'-26'})
 function setup(){
   const db=createStore()
-  const actor=id=>db.user(db.auth('demo',{id}).token)
+  const actor=id=>db.user(db.auth('login',credentials(id)).token)
   const [finder,owner,other,staff,admin]=['ari','nia','bima','satpam','admin'].map(actor)
   const item=(u,id=3)=>db.snapshot(u).items.find(i=>i.id===id)
   return {db,finder,owner,other,staff,admin,item}
@@ -81,9 +82,9 @@ test('persaingan dan keberatan membekukan persetujuan. Dua menit untuk menyangga
 })
 test('akun, aktivasi, laporan terkait, pengiriman ulang, moderasi dan reset',()=>{
   const {db,admin,owner,staff,item}=setup()
-  assert.throws(()=>db.auth('demo',{id:'kebersihan'}))
+  assert.throws(()=>db.auth('login',credentials('kebersihan')))
   assert.throws(()=>db.activate(owner,'kebersihan'))
-  db.activate(admin,'kebersihan');assert.ok(db.auth('demo',{id:'kebersihan'}).token)
+  db.activate(admin,'kebersihan');assert.ok(db.auth('login',credentials('kebersihan')).token)
   const reg={nim:'123',email:'demo@example.test',password:'dummy1234',name:'Demo'}
   const session=db.auth('register',reg)
   assert.equal(db.user(session.token).role,'user')
@@ -114,11 +115,99 @@ test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
       req.on('error',reject);req.end(body?JSON.stringify(body):undefined)
     })
     assert.equal((await call('/items/3/claim','POST',{evidence:'x'})).status,401)
-    const {token} = await (await call('/sessions/demo','POST',{id:'nia'})).json()
+    assert.equal((await call('/sessions/demo','POST',{id:'admin'})).status,404)
+    const {token} = await (await call('/sessions/login','POST',credentials('nia'))).json()
     assert.equal((await call('/items/3/claim','POST',{evidence:'Kunci berciri khusus'},token)).status,204)
     const own=await (await call('/state','GET',null,token)).json()
     assert.equal(own.items.find(i=>i.id===3).claims.length,1)
     const pub=await (await call('/state')).json()
     assert.equal(pub.items.find(i=>i.id===3).claims.length,0)
   }finally{server.closeAllConnections();server.close()}
+})
+
+test('pengingat, arsip dan pengaktifan kembali berdasarkan aktivitas laporan', t=>{
+  const day=86400000
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const {db,owner,other,item}=setup()
+  for(const days of [7,7]){
+    now+=days*day
+    const notices=db.snapshot(owner).notices.filter(n=>n.item===2)
+    assert.match(notices[0].text,/Konfirmasi/)
+    assert.equal(db.snapshot(owner).notices.length,notices.length)
+  }
+  now+=16*day
+  assert.equal(item(null,2).inactive,true)
+  assert.equal(item(null,3).inArchive,false)
+  assert.throws(()=>db.act(other,2,'still-lost',{}))
+  db.act(owner,2,'still-lost',{})
+  assert.equal(item(null,2).status,'Dicari')
+  db.act(owner,2,'found-elsewhere',{})
+  assert.equal(item(null,2).status,'Sudah ditemukan')
+  assert.throws(()=>db.act(owner,2,'still-lost',{}))
+})
+
+test('pengingat klaim 24/48 jam dan keputusan admin pada 72 jam',t=>{
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const {db,owner,finder,admin,item}=setup()
+  db.act(owner,3,'claim',{evidence:'Bukti privat'})
+  for(const hours of [24,48]){
+    now+=86400000
+    const notes=db.snapshot(finder).notices
+    assert.ok(notes.some(n=>n.text.includes(hours+' jam')))
+    assert.equal(notes.length,db.snapshot(finder).notices.length)
+  }
+  now+=86400000
+  const c=item(admin).claims[0]
+  assert.equal(item(finder).reviewer,false)
+  db.act(admin,3,'approve',{claim:c.id,reason:'Sesuai catatan',version:c.version})
+  assert.equal(item(owner).status,'Klaim disetujui')
+})
+
+test('petugas memiliki hak pribadi; penugasan titipan mencegah konflik kepentingan',()=>{
+  const {db,staff,finder,item}=setup()
+  const report=db.create(staff,{type:'hilang',cat:'Dompet',name:'Dompet saya',color:'Hitam',loc:'Lab',date:'2026-12-03'})
+  assert.equal(item(staff,report.id).owner,'saya')
+  db.act(staff,3,'claim',{evidence:'Ciri milik saya'})
+  assert.throws(()=>db.act(finder,3,'deposit',{to:'satpam'}))
+  assert.equal(item(staff).reviewer,false)
+  assert.throws(()=>db.act(staff,1,'claim',{evidence:'Barang dalam inventaris sendiri'}))
+  db.act(staff,1,'storage',{location:'Laci A'})
+  assert.equal(item(staff,1).storage,'Laci A')
+  assert.equal(item(null,1).storage,undefined)
+})
+
+test('temuan terkait tidak membuktikan kepemilikan; penutupan mengikuti penerima fisik',t=>{
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const {db,owner,staff,admin,item}=setup()
+  const {id}=db.create(staff,{type:'temuan',cat:'Dompet',name:'Dompet cokelat',color:'Cokelat',loc:'Ruang baca',date:'2026-11-27',secret:'Isi rahasia',linkedLost:2})
+  assert.ok(db.snapshot(owner).matches.find(m=>m.found===id && m.lost===2).reasons.includes('warna'))
+  assert.equal(item(owner,2).related[0].id,id)
+  db.act(owner,id,'claim',{evidence:'Isi rahasia'})
+  now+=31*86400000
+  assert.equal(item(owner,2).status,'Dicari')
+  const c=item(admin,id).claims[0]
+  db.act(admin,id,'approve',{claim:c.id,version:c.version,reason:'Cocok'})
+  db.act(owner,id,'accept',{claim:c.id})
+  db.act(staff,id,'handover',{claim:c.id,code:item(owner,id).claims[0].code})
+  assert.equal(item(null,2).status,'Sudah ditemukan')
+  assert.equal(item(null,id).inArchive,true)
+})
+
+test('pengaduan privat sesudah selesai menghasilkan tindak lanjut tanpa membuka klaim biasa',()=>{
+  const {db,owner,other,admin,item}=setup()
+  assert.equal(item(null,6).inArchive,true)
+  assert.throws(()=>db.act(owner,6,'claim',{evidence:'klaim biasa'}))
+  db.act(owner,6,'complain',{text:'Ada nomor seri fiktif yang sesuai'})
+  assert.equal(item(null,6).complaints.length,0)
+  assert.equal(item(other,6).complaints.length,0)
+  assert.throws(()=>db.act(owner,6,'complain',{text:'duplikat'}))
+  const c=item(admin,6).complaints[0]
+  assert.throws(()=>db.act(other,6,'resolve-complaint',{id:c.id,reason:'x'}))
+  db.act(admin,6,'resolve-complaint',{id:c.id,reason:'Pemeriksaan lanjutan di pos fakultas.'})
+  assert.ok(item(owner,6).complaints[0].result)
+  assert.equal(item(owner,6).status,'Dikembalikan')
+  assert.throws(()=>db.act(admin,6,'archive',{reason:'Hapus'}))
 })

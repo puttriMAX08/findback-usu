@@ -21,12 +21,12 @@ export function Chat({items,act}) {
   if(!claim)return <p>Klaim tidak tersedia untuk akun ini. <Link to={'/barang/'+id}>Kembali ke barang</Link></p>
   const closed=item.status==='Dikembalikan'
   async function decide(action){if(await act(id,action,{claim:claim.id,reason,version:claim.version}))setReason('')}
-  return <div className="box narrow"><small className="eyebrow">{claim.state}</small><h1>Verifikasi klaim</h1><Link to={'/barang/'+id}>{item.name}</Link>
+  return <div className="box narrow case-file"><small className="eyebrow">{claim.state}</small><h1>Verifikasi klaim</h1><Link to={'/barang/'+id}>{item.name}</Link>
     <h2>Bukti pengaju</h2><p>{claim.evidence}</p>{claim.attachment && <img className="evidence-photo" src={claim.attachment} alt="Foto bukti kepemilikan"/>}{item.secret && <p className="note">Catatan rahasia penemu · {item.secret}</p>}
     {claim.reason && <p><b>Alasan keputusan terakhir</b><br/>{claim.reason}</p>}
     {claim.appeal && <p><b>Keberatan pengaju</b><br/>{claim.appeal}</p>}
-    <h2>Chat klaim</h2><div className="chat">{!claim.messages.length && <p className="meta">Belum ada pesan.</p>}{claim.messages.map((m,k)=><div className="msg" key={k}><strong>{m.by}</strong><br/>{m.text}<small className="meta">{m.time}</small></div>)}</div>
-    {!closed && <form className="row" onSubmit={async e=>{e.preventDefault();if(await act(id,'message',{claim:claim.id,text}))setText('')}}>
+    <h2>Chat klaim</h2><div className="chat">{!claim.messages.length && <p className="meta">Belum ada pesan.</p>}{claim.messages.map((m,k)=><div className={'msg'+((claim.mine && m.by==='Pengaju') || (item.holds && m.by==='Penyimpan') || (item.reviewer && item.arbitration && m.by==='Admin')?' me':'')} key={k}><strong>{m.by}</strong><br/>{m.text}<small className="meta">{m.time}</small></div>)}</div>
+    {!closed && <form className="compose" onSubmit={async e=>{e.preventDefault();if(await act(id,'message',{claim:claim.id,text}))setText('')}}>
       <input aria-label="Pesan" placeholder="Tulis pesan atau minta bukti tambahan" required maxLength={1000} value={text} onChange={e=>setText(e.target.value)}/><button className="btn">Kirim pesan</button></form>}
     {!closed && item.reviewer && claim.state==='Menunggu' && <section><h2>Keputusan verifikasi</h2>
       <label>Alasan berdasarkan bukti<textarea value={reason} onChange={e=>setReason(e.target.value)} maxLength={1000}/></label>
