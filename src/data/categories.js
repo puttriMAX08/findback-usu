@@ -1,1 +1,1 @@
-export const CATS = ['Dompet', 'Kunci', 'Kartu', 'Elektronik', 'Payung', 'Botol Minum', 'Lainnya']
+export const CATS = ['Dompet', 'Kunci', 'Kartu', 'Elektronik', 'Laptop & Aksesori', 'Jaket & Almamater', 'Payung', 'Botol Minum', 'Lainnya']
