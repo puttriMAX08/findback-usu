@@ -9,5 +9,5 @@ export function Breadcrumb({role}) {
   return <div className="crumb"><Link to="/">Beranda</Link><ChevronRight size={14}/><span>{pathname.endsWith('/chat') ? 'Chat klaim' : pages[pathname.split('/')[1]]}</span>{role && <strong>{roles[role]}</strong>}</div>
 }
 export function Footer() {
-  return <footer><div className="wrap"><span><Landmark size={16}/>Universitas Sumatera Utara</span><span>FindBack USU</span></div></footer>
+  return <footer><div className="wrap"><span><Landmark size={16}/>Fasilkom-TI Universitas Sumatera Utara</span><span>Fakultas Ilmu Komputer dan Teknologi Informasi · FindBack</span></div></footer>
 }
