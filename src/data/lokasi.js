@@ -6,9 +6,10 @@ export const AREA = [
   { id: 'lab', label: 'Laboratorium', keys: ['lab'] },
   { id: 'baca', label: 'Perpustakaan & ruang baca', keys: ['perpus', 'baca'] },
   { id: 'umum', label: 'Lobi, tangga & musala', keys: ['lobi', 'tangga', 'musala'] },
+  { id: 'toilet', label: 'Toilet cewek & cowok', keys: ['toilet', 'wc', 'kamar mandi'] },
   { id: 'croner', label: 'Croner & kantin', keys: ['croner', 'kantin'] },
 ]
-export const LOKASI_PRESET = ['Pendopo Fasilkom-TI', 'Parkiran Fasilkom-TI', 'Ruang Kelas Fasilkom-TI', 'Laboratorium Fasilkom-TI', 'Ruang Baca / Perpustakaan Fasilkom-TI', 'Lobi & Tangga Fasilkom-TI', 'Musala Fasilkom-TI', 'WiFi Croner', 'Kantin Fasilkom-TI']
+export const LOKASI_PRESET = ['Pendopo Fasilkom-TI', 'Parkiran Fasilkom-TI', 'Ruang Kelas Fasilkom-TI', 'Laboratorium Fasilkom-TI', 'Ruang Baca / Perpustakaan Fasilkom-TI', 'Lobi & Tangga Fasilkom-TI', 'Musala Fasilkom-TI', 'Toilet cewek Fasilkom-TI', 'Toilet cowok Fasilkom-TI', 'WiFi Croner', 'Kantin Fasilkom-TI']
 export const inArea = (loc, id) => {
   const l = loc.toLowerCase()
   if (id === 'lainnya') return !AREA.some(a => a.keys.some(k => l.includes(k)))
