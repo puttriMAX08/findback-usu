@@ -1,6 +1,7 @@
 import { Link,useParams } from 'react-router-dom'
 import { MapPin,Calendar,Lock } from 'lucide-react'
 import { ItemArt } from '../components/ItemCard'
+import ReportActions from '../components/ReportActions'
 
 export default function Detail({items,role,act,staffOptions}) {
   const {id}=useParams(), it=items.find(i=>i.id==id)
@@ -15,7 +16,7 @@ export default function Detail({items,role,act,staffOptions}) {
       {role==='staff' && it.holds && !it.inArchive && <form className="compact-action" onSubmit={e=>{e.preventDefault();act(id,'storage',{location:new FormData(e.currentTarget).get('location')})}}><input name="location" required placeholder="Lokasi penyimpanan" aria-label="Lokasi penyimpanan baru"/><button className="btn alt sm">Simpan lokasi</button></form>}
       {it.deposit && <><p>Tunjukkan kode penitipan ini saat menyerahkan barang.</p><div className="code">{it.deposit}</div></>}
       {it.secret && <details><summary>Ciri khusus untuk verifikasi</summary><p>{it.secret}</p></details>}
-      {it.type==='hilang' && it.owner==='saya' && it.status!=='Sudah ditemukan' && <div className="row"><button className="btn alt" onClick={()=>act(id,'still-lost')}>{it.inactive?'Aktifkan kembali':'Masih dicari'}</button><button className="btn" onClick={()=>act(id,'found-elsewhere')}>Barang sudah saya temukan</button></div>}
+      {it.type==='hilang' && it.owner==='saya' && !it.cancelled && it.status!=='Sudah ditemukan' && <div className="row"><button className="btn alt" onClick={()=>act(id,'still-lost')}>{it.inactive?'Aktifkan kembali':'Masih dicari'}</button><button className="btn" onClick={()=>act(id,'found-elsewhere')}>Barang sudah saya temukan</button></div>}
       {it.related.map(f=><p key={f.id}>Temuan terkait · <Link to={'/barang/'+f.id}>{f.name}</Link></p>)}
       {it.linkedLost && <p><Link to={'/barang/'+it.linkedLost}>Lihat laporan kehilangan terkait</Link></p>}
       {it.canDeposit && <form className="row" onSubmit={e=>{e.preventDefault();act(id,'deposit',{to:new FormData(e.currentTarget).get('to')})}}><select aria-label="Tujuan penitipan" name="to">{staffOptions.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select><button className="btn alt">Titipkan ke petugas</button></form>}
@@ -23,7 +24,8 @@ export default function Detail({items,role,act,staffOptions}) {
       <div className="row">{it.canClaim && <Link className="btn" to={'/klaim/'+id}>Ajukan klaim</Link>}
       {!role && it.type==='temuan' && it.status!=='Dikembalikan' && <Link className="btn" to="/masuk">Masuk untuk klaim</Link>}
       {it.type==='hilang' && !it.inArchive && (role==='user' || role==='staff') && <Link className="btn alt" to={'/lapor/temuan?hilang='+id}>Saya menemukan barang ini</Link>}
-      {it.receive && <Link className="btn" to="/petugas">Konfirmasi titipan</Link>}</div></div>
+      {it.receive && <Link className="btn" to="/petugas">Konfirmasi titipan</Link>}</div>
+      <ReportActions item={it} act={act}/></div>
       {it.claims.length>0 && <div className="box"><h2>Klaim barang</h2>{it.arbitration && <p className="note">Admin meninjau bukti dan keberatan sebelum serah terima.</p>}
         {it.claims.map((c,k)=><p key={c.id}><Link to={'/klaim/'+id+'/chat?klaim='+c.id}>{c.mine?'Klaim saya':'Berkas klaim '+(k+1)}</Link> · {c.state}</p>)}</div>}
       {(it.canComplain || it.complaints.length>0) && <section className="box"><h2>Pengaduan pengembalian</h2>

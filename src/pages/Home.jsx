@@ -10,7 +10,7 @@ export default function Home({ items, role }) {
   const [q,setQ] = useState(''), [type,setType] = useState(''), [cat,setCat] = useState(''), [date,setDate] = useState(''), [area,setArea] = useState('')
   const [archive,setArchive]=useState(false)
   const go = (t) => role === 'admin' ? '/admin' : !role ? '/masuk' : '/lapor/' + t
-  const list = items.filter(i => i.inArchive===archive && (!type || i.type === type) && (!cat || i.cat === cat) && (!date || i.date === date) && (!area || inArea(i.loc, area)) && (i.name+' '+i.loc).toLowerCase().includes(q.trim().toLowerCase()))
+  const list = items.filter(i => !i.cancelled && i.inArchive===archive && (!type || i.type === type) && (!cat || i.cat === cat) && (!date || i.date === date) && (!area || inArea(i.loc, area)) && (i.name+' '+i.loc).toLowerCase().includes(q.trim().toLowerCase()))
   const areas = [['', 'Semua'], ...AREA.map(a => [a.id, a.label]), ['lainnya', 'Lainnya']]
   const tabs = [['','Semua'],['hilang','Hilang'],['temuan','Temuan']]
   return <>

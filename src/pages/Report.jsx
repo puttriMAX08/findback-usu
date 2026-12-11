@@ -1,24 +1,66 @@
 import { useState } from 'react'
-import { useParams, useSearchParams, Link } from 'react-router-dom'
+import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom'
 import { Need } from '../components/Layout'
 import PhotoInput from '../components/PhotoInput'
 import { CATS } from '../data/categories'
 import { LOKASI_PRESET } from '../data/lokasi'
 
-export default function Report({ role, create, staffOptions }) {
-  const found = useParams().type === 'temuan'
-  const [f, setF] = useState({ name: '', cat: CATS[0], color: '', loc: '', date: '', desc: '', secret: '', titip: false, to: 'satpam' })
+export default function Report({ role, items, ...props }) {
+  const { id, type } = useParams()
+  const item = id ? items.find(item => String(item.id) === id) : null
+
+  return <Need role={role} roles={['user', 'staff']}>
+    {id && !item?.editMode ? <div className="box narrow"><h1>Edit laporan</h1><p>Edit laporan tidak tersedia untuk akun atau tahap ini.</p><Link to={`/barang/${id}`}>Lihat detail barang</Link></div> :
+      <ReportForm key={item?.editMode || type} item={item} type={item?.type || type} role={role} {...props}/>}
+  </Need>
+}
+
+function ReportForm({ role, item, type, create, act, staffOptions }) {
+  const found = type === 'temuan'
+  const [original] = useState(item)
+  const fullEdit = !original || original.editMode === 'full'
+  const [f, setF] = useState(() => ({
+    name: original?.name ?? '', cat: original?.cat ?? CATS[0], color: original?.color ?? '',
+    date: original?.date ?? '', desc: original?.desc ?? '', secret: original?.editSecret ?? '',
+  }))
   const [query]=useSearchParams()
-  const [requestId]=useState(()=>crypto.randomUUID())
-  const [photo,setPhoto]=useState()
-  const [lokPilih,setLokPilih]=useState(LOKASI_PRESET[0]), [lokDetail,setLokDetail]=useState('')
+  const navigate = useNavigate()
+  const [requestId]=useState(()=>original ? null : crypto.randomUUID())
+  const [photo,setPhoto]=useState(), [removePhoto,setRemovePhoto]=useState(false)
+  const [titip,setTitip]=useState(false), [to,setTo]=useState('satpam')
+  const [lokPilih,setLokPilih]=useState(() => original
+    ? LOKASI_PRESET.find(location => original.loc === location || original.loc.startsWith(location + ' - ')) || 'lain'
+    : LOKASI_PRESET[0])
+  const [lokDetail,setLokDetail]=useState(() => {
+    if (!original) return ''
+    return lokPilih === 'lain' ? original.loc : original.loc.slice(lokPilih.length + 3)
+  })
   const [done, setDone] = useState(null)
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
+  const [busy, setBusy] = useState(false)
+  const detailPath = original ? `/barang/${original.id}` : role === 'staff' ? '/petugas' : '/'
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const submit = async (e) => {
     e.preventDefault()
+    if (busy) return
     const loc = lokPilih === 'lain' ? lokDetail : (lokDetail ? lokPilih + ' - ' + lokDetail : lokPilih)
-    const result = await create({...f, loc, requestId, photo, linkedLost:found?query.get('hilang'):null, type: found ? 'temuan' : 'hilang'})
-    if (result) setDone(result)
+    setBusy(true)
+    try {
+      if (original) {
+        const fields = fullEdit ? {...f, loc} : {loc, desc: f.desc}
+        const baseline = {...original, desc: original.desc ?? '', secret: original.editSecret ?? ''}
+        const changes = Object.fromEntries(Object.entries(fields).filter(([key,value]) => value !== baseline[key]))
+        if (fullEdit && (photo || removePhoto)) changes.photo = photo || null
+        const saved = !Object.keys(changes).length || await act(original.id, 'edit-report', {
+          ...changes, version: original.reportVersion,
+        })
+        if (saved) navigate(detailPath)
+      } else {
+        const result = await create({...f, loc, titip, to, requestId, photo, linkedLost:found?query.get('hilang'):null, type: found ? 'temuan' : 'hilang'})
+        if (result) setDone(result)
+      }
+    } finally {
+      setBusy(false)
+    }
   }
   if (done) return (
     <div className="box narrow">
@@ -28,28 +70,29 @@ export default function Report({ role, create, staffOptions }) {
     </div>
   )
   return (
-    <Need role={role} roles={['user', 'staff']}>
       <form className="box report-form" onSubmit={submit}>
-        <h1>{role === 'staff' && found ? 'Catat barang temuan' : found ? 'Lapor barang temuan' : 'Lapor barang hilang'}</h1>
-        {found && query.get('hilang') && <p className="note">Terhubung ke laporan kehilangan #{query.get('hilang')}.</p>}
+        <h1>{original ? 'Edit laporan' : role === 'staff' && found ? 'Catat barang temuan' : found ? 'Lapor barang temuan' : 'Lapor barang hilang'}</h1>
+        {!fullEdit && <p className="note">Pada tahap ini, kamu dapat mengubah lokasi dan deskripsi publik.</p>}
+        {!original && found && query.get('hilang') && <p className="note">Terhubung ke laporan kehilangan #{query.get('hilang')}.</p>}
         <fieldset><legend>Informasi barang</legend>
-          <label>Nama barang<input required value={f.name} onChange={set('name')}/></label>
-          <div className="field-pair"><label>Kategori<select value={f.cat} onChange={set('cat')}>{CATS.map(c=><option key={c}>{c}</option>)}</select></label>
-          <label>Warna<input required value={f.color} onChange={set('color')}/></label></div>
+          <label>Nama barang<input required disabled={!fullEdit} value={f.name} onChange={set('name')}/></label>
+          <div className="field-pair"><label>Kategori<select disabled={!fullEdit} value={f.cat} onChange={set('cat')}>{CATS.map(c=><option key={c}>{c}</option>)}</select></label>
+          <label>Warna<input required disabled={!fullEdit} value={f.color} onChange={set('color')}/></label></div>
           <label>Deskripsi publik<textarea rows="2" value={f.desc} onChange={set('desc')}/></label>
-          <PhotoInput label="Foto barang (opsional)" onChange={setPhoto}/>
+          {fullEdit && <PhotoInput label={original?.photo ? 'Ganti foto barang (opsional)' : 'Foto barang (opsional)'} onChange={setPhoto}/>}
+          {fullEdit && original?.photo && !photo && <label className="inline"><input type="checkbox" checked={removePhoto} onChange={e=>setRemovePhoto(e.target.checked)}/>Hapus foto barang saat menyimpan</label>}
         </fieldset>
         <fieldset><legend>Tempat dan waktu</legend><div className="field-pair">
           <label>{found?'Lokasi ditemukan':'Lokasi terakhir'}<select value={lokPilih} onChange={e=>setLokPilih(e.target.value)}>{LOKASI_PRESET.map(l=><option key={l}>{l}</option>)}<option value="lain">Lokasi lain</option></select></label>
-          <label>{found?'Tanggal ditemukan':'Perkiraan tanggal hilang'}<input required type="date" value={f.date} onChange={set('date')}/></label></div>
+          <label>{found?'Tanggal ditemukan':'Perkiraan tanggal hilang'}<input required disabled={!fullEdit} type="date" value={f.date} onChange={set('date')}/></label></div>
           <label>{lokPilih==='lain'?'Nama lokasi':'Detail lokasi (opsional)'}<input required={lokPilih==='lain'} placeholder="Misalnya, meja dekat pintu lab" value={lokDetail} onChange={e=>setLokDetail(e.target.value)}/></label>
         </fieldset>
-        <fieldset><legend>Verifikasi kepemilikan</legend><label>Ciri khusus barang<textarea required={found} rows="2" value={f.secret} onChange={set('secret')}/></label>
+        {fullEdit && <fieldset><legend>Verifikasi kepemilikan</legend><label>Ciri khusus barang<textarea required={found} rows="2" value={f.secret} onChange={set('secret')}/></label>
           <small>Ciri ini hanya digunakan saat memeriksa klaim.</small>
-          {found && role!=='staff' && <label className="inline"><input type="checkbox" checked={f.titip} onChange={set('titip')}/>Titipkan kepada petugas fakultas</label>}
-          {found && role!=='staff' && f.titip && <label>Petugas penerima<select value={f.to} onChange={set('to')}>{staffOptions.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
-        </fieldset><div className="form-end"><Link to={role==='staff'?'/petugas':'/'}>Batal</Link><button className="btn">Kirim laporan</button></div>
+          {!original && found && role!=='staff' && <label className="inline"><input type="checkbox" checked={titip} onChange={e=>setTitip(e.target.checked)}/>Titipkan kepada petugas fakultas</label>}
+          {!original && found && role!=='staff' && titip && <label>Petugas penerima<select value={to} onChange={e=>setTo(e.target.value)}>{staffOptions.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
+        </fieldset>}
+        <div className="form-end"><Link to={detailPath}>Batal</Link><button className="btn" disabled={busy}>{original ? 'Simpan perubahan' : 'Kirim laporan'}</button></div>
       </form>
-    </Need>
   )
 }

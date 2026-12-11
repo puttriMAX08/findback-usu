@@ -30,6 +30,7 @@ export default function App() {
           <Route path="/profil" element={<Profile {...p} />} />
           <Route path="/notifikasi" element={<Notifications {...p} />} />
           <Route path="/lapor/:type" element={<Report key={location.key} {...p} />} />
+          <Route path="/laporan/:id/edit" element={<Report key={location.key} {...p} />} />
           <Route path="/klaim/:id" element={<Claim {...p} />} />
           <Route path="/klaim/:id/chat" element={<Chat key={location.key} {...p} />} />
           <Route path="/serah-terima/:id" element={<Handover {...p} />} />
