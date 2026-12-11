@@ -4,6 +4,7 @@ import { Need } from '../components/Layout'
 import PhotoInput from '../components/PhotoInput'
 import { CATS } from '../data/categories'
 import { LOKASI_PRESET } from '../data/lokasi'
+import { futureReportDateError, reportToday } from '../data/reportDate'
 
 export default function Report({ role, items, ...props }) {
   const { id, type } = useParams()
@@ -84,7 +85,11 @@ function ReportForm({ role, item, type, create, act, staffOptions }) {
         </fieldset>
         <fieldset><legend>Tempat dan waktu</legend><div className="field-pair">
           <label>{found?'Lokasi ditemukan':'Lokasi terakhir'}<select value={lokPilih} onChange={e=>setLokPilih(e.target.value)}>{LOKASI_PRESET.map(l=><option key={l}>{l}</option>)}<option value="lain">Lokasi lain</option></select></label>
-          <label>{found?'Tanggal ditemukan':'Perkiraan tanggal hilang'}<input required disabled={!fullEdit} type="date" value={f.date} onChange={set('date')}/></label></div>
+          <label>{found?'Tanggal ditemukan':'Perkiraan tanggal hilang'}
+            <input required disabled={!fullEdit} type="date" max={reportToday()} value={f.date}
+              onChange={e=>{e.currentTarget.setCustomValidity('');set('date')(e)}}
+              onInvalid={e=>{if(e.currentTarget.validity.rangeOverflow)e.currentTarget.setCustomValidity(futureReportDateError)}}/>
+          </label></div>
           <label>{lokPilih==='lain'?'Nama lokasi':'Detail lokasi (opsional)'}<input required={lokPilih==='lain'} placeholder="Misalnya, meja dekat pintu lab" value={lokDetail} onChange={e=>setLokDetail(e.target.value)}/></label>
         </fieldset>
         {fullEdit && <fieldset><legend>Verifikasi kepemilikan</legend><label>Ciri khusus barang<textarea required={found} rows="2" value={f.secret} onChange={set('secret')}/></label>

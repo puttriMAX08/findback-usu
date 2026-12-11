@@ -2,6 +2,7 @@ import { services, personal, inArchive, matching, updateDeadlines, hasTransactio
 import { randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { seed } from './seed.js'
 import { CATS } from '../src/data/categories.js'
+import { futureReportDateError, parseReportDate, reportToday } from '../src/data/reportDate.js'
 
 const initialAccounts = [
   { id: 'ari', name: 'Ari', role: 'user', nim: '241401001' },
@@ -37,7 +38,8 @@ const reportFields = {
   color:['warna', value=>field(value,'warna',80)],
   loc:['lokasi', value=>field(value,'lokasi',160)],
   date:['tanggal', value=>{
-    check(typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)),'Tanggal belum sesuai.',400)
+    check(parseReportDate(value),'Masukkan tanggal kehilangan atau penemuan barang yang valid.',400)
+    check(value<=reportToday(),futureReportDateError,400)
     return value
   }],
   desc:['deskripsi publik', value=>value?field(value,'deskripsi'):''],
