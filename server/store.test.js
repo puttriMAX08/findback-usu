@@ -6,6 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createStore } from './store.js'
 import { createApi } from './api.js'
+import { futureReportDateError, reportToday } from '../src/data/reportDate.js'
 
 const credentials = id => ({login:id+'@findback.test',password:'Kampus-'+id+'-26'})
 function setup(){
@@ -15,6 +16,23 @@ function setup(){
   const item=(u,id=3)=>db.snapshot(u).items.find(i=>i.id===id)
   return {db,finder,owner,other,staff,admin,item}
 }
+test('tanggal laporan memakai kalender Jakarta dan divalidasi saat dibuat atau diedit',()=>{
+  const {db,owner,item}=setup()
+  assert.equal(reportToday(new Date('2026-12-10T16:59:59Z')),'2026-12-10')
+  assert.equal(reportToday(new Date('2026-12-10T17:00:00Z')),'2026-12-11')
+  const body={type:'hilang',name:'Dompet',cat:'Dompet',color:'Hitam',loc:'Lab'}
+  const {id}=db.create(owner,{...body,date:reportToday()})
+  for(const date of ['2099-01-01','2026-02-31','2023-02-29','2026-2-01']){
+    const error = date==='2099-01-01'
+      ? {status:400,message:futureReportDateError}
+      : {status:400,message:/tanggal kehilangan atau penemuan barang yang valid/}
+    assert.throws(()=>db.create(owner,{...body,date}),error)
+    assert.throws(()=>db.act(owner,id,'edit-report',{version:0,date}),error)
+  }
+  assert.equal(item(owner,id).reportVersion,0)
+  db.act(owner,id,'edit-report',{version:0,date:'2024-02-29'})
+  assert.equal(item(owner,id).date,'2024-02-29')
+})
 test('penitipan menunggu pemeriksaan kode dan memindahkan hak verifikasi',()=>{
   const {db,finder,owner,staff,item}=setup()
   db.act(owner,3,'claim',{evidence:'Tanda A'})
@@ -92,7 +110,7 @@ test('akun, aktivasi, laporan terkait, pengiriman ulang, moderasi dan reset',()=
   assert.throws(()=>db.auth('login',{login:'123',password:'salah'}))
   assert.ok(db.auth('login',{login:'123',password:reg.password}).token)
   db.logout(session.token);assert.equal(db.user(session.token),undefined)
-  const body={type:'temuan',cat:'Dompet',name:'Dompet',loc:'Perpus',color:'Biru',date:'2026-12-01',secret:'Ciri privat',linkedLost:2,requestId:'satu'}
+  const body={type:'temuan',cat:'Dompet',name:'Dompet',loc:'Perpus',color:'Biru',date:'2024-12-01',secret:'Ciri privat',linkedLost:2,requestId:'satu'}
   const first=db.create(staff,body);assert.equal(first.id,db.create(staff,body).id)
   assert.equal(item(staff,first.id).secret,'Ciri privat')
   assert.equal(item(owner,first.id).secret,undefined)
@@ -172,7 +190,7 @@ test('pengingat klaim 24/48 jam dan keputusan admin pada 72 jam',t=>{
 
 test('petugas memiliki hak pribadi; penugasan titipan mencegah konflik kepentingan',()=>{
   const {db,staff,finder,item}=setup()
-  const report=db.create(staff,{type:'hilang',cat:'Dompet',name:'Dompet saya',color:'Hitam',loc:'Lab',date:'2026-12-03'})
+  const report=db.create(staff,{type:'hilang',cat:'Dompet',name:'Dompet saya',color:'Hitam',loc:'Lab',date:'2024-12-03'})
   assert.equal(item(staff,report.id).owner,'saya')
   db.act(staff,3,'claim',{evidence:'Ciri milik saya'})
   assert.throws(()=>db.act(finder,3,'deposit',{to:'satpam'}))
@@ -187,7 +205,7 @@ test('temuan terkait tidak membuktikan kepemilikan; penutupan mengikuti penerima
   let now=Date.now()
   t.mock.method(Date,'now',()=>now)
   const {db,owner,staff,admin,item}=setup()
-  const {id}=db.create(staff,{type:'temuan',cat:'Dompet',name:'Dompet cokelat',color:'Cokelat',loc:'Ruang baca',date:'2026-11-27',secret:'Isi rahasia',linkedLost:2})
+  const {id}=db.create(staff,{type:'temuan',cat:'Dompet',name:'Dompet cokelat',color:'Cokelat',loc:'Ruang baca',date:'2024-11-27',secret:'Isi rahasia',linkedLost:2})
   assert.ok(db.snapshot(owner).matches.find(m=>m.found===id && m.lost===2).reasons.includes('warna'))
   assert.equal(item(owner,2).related[0].id,id)
   db.act(owner,id,'claim',{evidence:'Isi rahasia'})
@@ -272,7 +290,7 @@ test('penitipan dan verifikasi membatasi edit, persetujuan dan pengembalian meng
 
 test('pembatalan mempertahankan riwayat privat dan mencabut laporan dari pencarian',()=>{
   const {db,finder,owner,other,admin,item}=setup()
-  const {id}=db.create(finder,{type:'temuan',cat:'Dompet',name:'Dompet cokelat',color:'Cokelat',loc:'Lab',date:'2026-11-27',secret:'Tanda privat',linkedLost:2})
+  const {id}=db.create(finder,{type:'temuan',cat:'Dompet',name:'Dompet cokelat',color:'Cokelat',loc:'Lab',date:'2024-11-27',secret:'Tanda privat',linkedLost:2})
   assert.ok(db.snapshot(owner).matches.some(match=>match.found===id))
   assert.ok(item(owner,2).related.some(found=>found.id===id))
   assert.throws(()=>db.act(other,id,'cancel-report',{}),{status:403})
@@ -290,7 +308,7 @@ test('pembatalan mempertahankan riwayat privat dan mencabut laporan dari pencari
 
 test('transaksi temuan tertaut membatasi edit dan pembatalan laporan kehilangan',()=>{
   const {db,owner,staff,item}=setup()
-  const {id}=db.create(staff,{type:'temuan',cat:'Dompet',name:'Dompet cokelat',color:'Cokelat',loc:'Lab',date:'2026-11-27',secret:'Tanda privat',linkedLost:2})
+  const {id}=db.create(staff,{type:'temuan',cat:'Dompet',name:'Dompet cokelat',color:'Cokelat',loc:'Lab',date:'2024-11-27',secret:'Tanda privat',linkedLost:2})
   db.act(owner,id,'claim',{evidence:'Ciri pemilik'})
   assert.equal(item(owner,2).editMode,'limited')
   assert.throws(()=>db.act(owner,2,'cancel-report',{}),{status:409})
