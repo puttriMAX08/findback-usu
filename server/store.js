@@ -25,6 +25,8 @@ const APPEAL_WINDOW_MS = 2 * 60_000 // Durasi singkat khusus simulasi kelas.
 const digits = () => String(randomInt(100000, 1000000))
 const publicUser = ({id,name,role}) => ({id,name,role})
 const limitedFields = ['loc', 'desc']
+const recommendationScore = 40
+const matchNoticeScore = 60
 
 function image(value) {
   if(!value)return undefined
@@ -54,6 +56,7 @@ export function createStore() {
   }]))
   const sessions = new Map()
   const notices = []
+  const notifiedMatches = new Set()
   const submissions = new Map()
   const items = structuredClone(seed).map(raw => {
     const found = raw.type === 'temuan', pending = raw.id === 5
@@ -63,7 +66,7 @@ export function createStore() {
     return {...fields, complaints:[], lastActivity:Date.now(), author, custodian, target:pending?'kebersihan':null, deposit:pending?digits():null, secret:({1:'Ada kartu perpustakaan dan sobekan tiket biru di saku dalam.',3:'Huruf A tergores di belakang kepala kunci.',5:'Selubung kartu bertanda bintang kecil.'})[raw.id] || '', claims:[], returned:raw.status==='Dikembalikan', arbitration:false, archived:false}
   })
   let sequence = items.length
-  const notify = (id,item,text) => { if(id) notices.unshift({id,item:item.id,text,time:timestamp()}) }
+  const notify = (id,item,text,matchKey) => { if(id) notices.unshift({id,item:item.id,text,time:timestamp(),matchKey}) }
   const record = (item,text) => {
     item.lastActivity=Date.now()
     item.log.push(timestamp()+' — '+text)
@@ -138,15 +141,35 @@ export function createStore() {
         messages:c.messages, pickup:!!c.pickup, locked:c.pickup?.attempts>=5, code:c.actor===me?c.pickup?.code:undefined
       }))}
   }
+  function matchesFor(report) {
+    const foundReport=report.type==='temuan'
+    const matches=[]
+    for(const candidate of items){
+      const lost=foundReport?candidate:report, found=foundReport?report:candidate
+      const result=matching(lost,found)
+      if(result && result.score>=recommendationScore)matches.push({lost,found,...result})
+    }
+    return matches
+  }
+  const matchKey = (lost, found) => `${lost}:${found}`
+  function notifyMatches(report) {
+    for(const {lost,found,score} of matchesFor(report)){
+      const key=matchKey(lost.id,found.id)
+      if(score<matchNoticeScore || found.linkedLost===lost.id || notifiedMatches.has(key))continue
+      notifiedMatches.add(key)
+      notify(lost.author,found,'Ada kemungkinan cocok untuk '+lost.name+'.',key)
+    }
+  }
   function snapshot(u) {
     sweep()
-    const matches=[]
-    if(personal(u))for(const lost of items.filter(i=>i.author===u.id && i.type==='hilang')){
-      for(const found of items){const reasons=matching(lost,found);if(reasons.length)matches.push({lost:lost.id,found:found.id,reasons})}
-    }
-    matches.sort((a,b)=>b.reasons.length-a.reasons.length)
+    const matches=personal(u) ? items.filter(i=>i.author===u.id && i.type==='hilang')
+      .flatMap(matchesFor)
+      .map(({lost,found,score,reasons})=>({lost:lost.id,found:found.id,score,reasons}))
+      .sort((a,b)=>b.score-a.score || b.found-a.found || a.lost-b.lost) : []
+    const activeMatchNotices=new Set(matches.filter(m=>m.score>=matchNoticeScore).map(m=>matchKey(m.lost,m.found)))
     return {matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:items.filter(i=>canSeeReport(i,u)).map(i=>view(i,u)),accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
-      notices:notices.filter(n=>n.id===u?.id)}
+      notices:notices.filter(n=>n.id===u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
+        .map(({matchKey,...notice})=>notice)}
   }
   function create(u,b) {
     sweep()
@@ -162,10 +185,7 @@ export function createStore() {
     check(!b.linkedLost || (found && linkedLost),'Laporan kehilangan terkait tidak tersedia.',400)
     const i={...fields,complaints:[],storage:found && u.role==='staff'?services[u.id]?.location:null,linkedLost:linkedLost?.id,id:++sequence,type,author:u.id,custodian:found?u.id:null,target,deposit:target?digits():null,arbitration:false,returned:false,archived:false,claims:[],log:[]}
     items.unshift(i);record(i,'Laporan dibuat');
-    for(const entry of items){
-      const lost=found?entry:i, candidate=found?i:entry
-      if(matching(lost,candidate).length && lost!==linkedLost)notify(lost.author,candidate,'Ada kemungkinan cocok untuk '+lost.name+'.')
-    }
+    notifyMatches(i)
     if(linkedLost){record(linkedLost,'Laporan temuan terkait ditambahkan');linkedLost.reminded=0}
     if(linkedLost)notify(linkedLost.author,i,'Ada temuan yang dihubungkan ke laporan kehilanganmu.');const result={id:i.id,code:i.deposit};if(key)submissions.set(key,result);return result
   }
@@ -188,6 +208,7 @@ export function createStore() {
     }
     recipients.delete(i.author)
     for(const id of recipients)notify(id,i,'Pelapor memperbarui informasi barang.')
+    notifyMatches(i)
   }
   function act(u,id,action,b) {
     sweep()
@@ -217,7 +238,9 @@ export function createStore() {
       allow(i.author===u.id);check(i.type==='hilang' && !i.returned,'Laporan kehilangan sudah selesai.')
       if(action==='found-elsewhere'){i.returned=true;record(i,'Pelapor mengonfirmasi barang sudah ditemukan')}
       else record(i,'Pelapor mengonfirmasi barang masih dicari')
-      i.inactive=false;i.reminded=0;return
+      i.inactive=false;i.reminded=0
+      if(action==='still-lost')notifyMatches(i)
+      return
     }
     if(action==='storage'){
       allow(i.custodian===u.id && u.role==='staff');check(!i.returned,'Barang sudah dikembalikan.')

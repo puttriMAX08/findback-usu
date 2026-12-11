@@ -6,6 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createStore } from './store.js'
 import { createApi } from './api.js'
+import { matching } from './lifecycle.js'
 import { futureReportDateError, reportToday } from '../src/data/reportDate.js'
 
 const credentials = id => ({login:id+'@findback.test',password:'Kampus-'+id+'-26'})
@@ -16,6 +17,48 @@ function setup(){
   const item=(u,id=3)=>db.snapshot(u).items.find(i=>i.id===id)
   return {db,finder,owner,other,staff,admin,item}
 }
+test('skor matching memakai bobot tiap faktor dan mengabaikan laporan yang sudah ditutup',()=>{
+  const lost={type:'hilang',author:'nia',name:'Kamera Sony A6000',desc:'Stiker merah',cat:'Elektronik',color:'Hitam',loc:'Lab Pemrograman',date:'2024-12-01'}
+  const found={...lost,type:'temuan',author:'ari',name:'Kamera Sony A6000!',color:' HITAM '}
+  assert.deepEqual(matching(lost,found),{score:100,reasons:['nama barang','deskripsi','kategori','warna','lokasi sama','tanggal sama']})
+  assert.equal(matching(lost,{...found,name:'Kamera Fujifilm',desc:'yang ditemukan',cat:'Lainnya',color:'Putih',loc:'Lab Basis Data',date:'2024-12-04'}).score,22)
+  assert.equal(matching(lost,{...found,cat:'Lainnya',date:'2024-02-31'}).score,65)
+  for(const state of ['returned','inactive','archived','cancelled']){
+    assert.equal(matching({...lost,[state]:true},found),null)
+    assert.equal(matching(lost,{...found,[state]:true}),null)
+  }
+  assert.equal(matching(lost,{...found,author:lost.author}),null)
+})
+
+test('rekomendasi diurutkan dan notifikasi otomatis dikirim sekali mulai dari 60%',()=>{
+  const {db,owner,finder}=setup()
+  const details={name:'Kamera Sony A6000',cat:'Elektronik',desc:'Stiker merah',color:'Hitam',loc:'Lab Pemrograman',date:'2024-12-01'}
+  const {id:lost}=db.create(owner,{...details,type:'hilang'})
+  const temuan={...details,type:'temuan',secret:'Nomor seri contoh'}
+  const {id:high}=db.create(finder,temuan)
+  const {id:boundary}=db.create(finder,{...temuan,color:'Putih',desc:'',date:'2024-12-10'})
+  const {id:below}=db.create(finder,{...temuan,color:'Putih',desc:'',loc:'Lab Basis Data',date:'2024-12-04'})
+  const scores=()=>db.snapshot(owner).matches.filter(m=>m.lost===lost).map(m=>[m.found,m.score])
+  const notices=id=>db.snapshot(owner).notices.filter(n=>n.item===id && n.text.startsWith('Ada kemungkinan cocok'))
+  assert.deepEqual(scores(),[[high,100],[boundary,60],[below,59]])
+  assert.equal(notices(below).length,0)
+  assert.equal(notices(boundary).length,1)
+
+  db.act(finder,below,'edit-report',{version:0,loc:details.loc})
+  assert.equal(notices(below).length,1)
+  db.act(finder,below,'edit-report',{version:1,loc:'Lab Basis Data'})
+  assert.equal(notices(below).length,0)
+  db.act(finder,below,'edit-report',{version:2,loc:details.loc})
+  assert.equal(notices(below).length,1)
+  assert.equal(notices(high).length,1)
+
+  const {id:linked}=db.create(finder,{...temuan,linkedLost:lost})
+  assert.equal(db.snapshot(owner).notices.filter(n=>n.item===linked).length,1)
+  db.act(owner,lost,'found-elsewhere',{})
+  assert.deepEqual(scores(),[])
+  assert.equal(notices(high).length,0)
+})
+
 test('tanggal laporan memakai kalender Jakarta dan divalidasi saat dibuat atau diedit',()=>{
   const {db,owner,item}=setup()
   assert.equal(reportToday(new Date('2026-12-10T16:59:59Z')),'2026-12-10')

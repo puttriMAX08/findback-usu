@@ -46,6 +46,8 @@ Publik dapat melihat laporan dan riwayat umum. Bukti dan percakapan dapat dibaca
 
 Laporan kehilangan mendapat pengingat setelah 7 dan 14 hari tanpa pembaruan. Pada hari ke-30 laporan masuk arsip bila tidak ada transaksi terkait yang aktif. Pelapor dapat memilih **Masih dicari**, mengaktifkan kembali laporan yang tidak aktif, atau mengonfirmasi barang sudah ditemukan. Barang fisik dalam inventaris tetap tercatat sampai dikembalikan.
 
+Rekomendasi memakai kemiripan kata pada nama dan deskripsi publik (maksimal 30 poin), kategori (25), warna (20), lokasi (15), dan selisih tanggal (10). Lokasi yang sama mendapat 15 poin dan area yang sama mendapat 10. Tanggal yang sama mendapat 10 poin, turun dua poin per hari hingga selisih tiga hari. Halaman Notifikasi menampilkan rekomendasi mulai 40%, diurutkan berdasarkan skor. Notifikasi otomatis dikirim mulai 60%, sekali per pasangan laporan kehilangan dan temuan. Temuan yang ditautkan langsung memakai pemberitahuan penautan yang sudah ada.
+
 Klaim yang menunggu keputusan mendapat pengingat pada 24 dan 48 jam, lalu masuk ke admin pada 72 jam. Server memeriksa tenggat ketika halaman mengambil data atau transaksi berlangsung. Jika beberapa tenggat terlewati sekaligus, server mengambil tindakan terbaru satu kali. Pada demo, umur aktivitas enam laporan awal dihitung sejak server dimulai. Pengujian memajukan waktu simulasi untuk memeriksa tenggat.
 
 ## Pengujian

@@ -23,6 +23,10 @@ export function Notifications({role,items,notices=[],matches=[]}) {
   const reports=new Map(items.map(i=>[i.id,i]))
   return <Need role={role} roles={['user','staff']}><header className="workspace-head"><h1>Notifikasi</h1></header><div className="two">
     <section className="box"><h2>Kabar laporan</h2>{notices.length?<ul className="log">{notices.map((n,k)=><li key={k}><Link to={'/barang/'+n.item}>{n.text}</Link><small className="meta">{n.time}</small></li>)}</ul>:<p>Belum ada pemberitahuan baru.</p>}</section>
-    <section className="box"><h2>Barang yang mungkin cocok</h2>{matches.length?matches.map(({lost,found,reasons})=><p key={lost+'-'+found}><Link to={'/barang/'+found}>{reports.get(found)?.name}</Link><br/>Terkait {reports.get(lost)?.name}. Kemiripan pada {reasons.join(', ')}.</p>):<p>Belum ada temuan yang cocok dengan laporanmu.</p>}</section>
+    <section className="box"><h2>Barang yang mungkin cocok</h2>{matches.length?matches.map(({lost,found,score,reasons})=><article key={lost+'-'+found} className="record-link">
+      <div><Link to={'/barang/'+found}><b>{reports.get(found)?.name}</b></Link><br/>
+        <small>Terkait {reports.get(lost)?.name}. Kecocokan pada {reasons.join(', ')}.</small></div>
+      <span className="tag">{score}% cocok</span>
+    </article>):<p>Belum ada temuan yang cocok dengan laporanmu.</p>}</section>
   </div></Need>
 }
