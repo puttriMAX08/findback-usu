@@ -9,5 +9,6 @@ export default function Handover({items,act}) {
       : <><p>Temui penyimpan di lokasi yang disepakati. Konfirmasikan hanya setelah kamu memeriksa dan menerima barang secara langsung.</p>{claim.waitUntil>Date.now() && <p className="note">Masa keberatan berlangsung hingga {new Date(claim.waitUntil).toLocaleTimeString('id-ID')}. Setelah itu penerimaan dapat dikonfirmasi.</p>}<button className="btn" disabled={claim.waitUntil>Date.now()} onClick={()=>act(id,'accept',{claim:claim.id})}>Saya sudah memeriksa dan menerima barang</button></>
     : claim.pickup ? <form onSubmit={async e=>{e.preventDefault();const code=new FormData(e.currentTarget).get('code');if(await act(id,'handover',{claim:claim.id,code}))nav('/barang/'+id)}}>
       <label>Kode pengambilan dari pemilik<input required name="code" pattern="[0-9]{6}" maxLength={6} inputMode="numeric"/></label><button className="btn">Konfirmasi barang telah diserahkan</button></form>
-    : <p className="note">Menunggu pemilik memeriksa dan menerima barang. Halaman diperbarui otomatis.</p>}</div>
+    : <p className="note">Menunggu pemilik memeriksa dan menerima barang. Halaman diperbarui otomatis.</p>}
+    <p className="report-actions"><Link className="btn alt sm" to={'/barang/' + id}>Kembali ke detail barang</Link></p></div>
 }

@@ -1,10 +1,13 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, Eye, EyeOff } from 'lucide-react'
 import { Artwork } from '../components/Artwork'
 
 function AccessPage({ login, register = false }) {
   const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const rawNext = params.get('next') || ''
+  const nextPath = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : ''
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   async function submit(event) {
@@ -14,7 +17,11 @@ function AccessPage({ login, register = false }) {
     setBusy(true)
     try {
       const user = await login(register ? 'register' : 'login', fields)
-      if (user) navigate(({admin:'/admin', staff:'/petugas'})[user.role] || '/')
+      if (user) {
+        const fallback = ({admin:'/admin', staff:'/petugas'})[user.role] || '/'
+        const canUseNext = nextPath && (user.role !== 'admin' || !nextPath.startsWith('/lapor'))
+        navigate(canUseNext ? nextPath : fallback)
+      }
     } finally { setBusy(false) }
   }
   return <section className="access-shell">
@@ -29,7 +36,7 @@ function AccessPage({ login, register = false }) {
       <button type="button" aria-label={visible?'Sembunyikan kata sandi':'Tampilkan kata sandi'} onClick={()=>setVisible(!visible)}>{visible?<EyeOff size={18}/>:<Eye size={18}/>}</button></div>
       {register && <small>Gunakan minimal 8 karakter.</small>}
       <button className="btn primary-access" disabled={busy}>{busy?'Memproses…':register?'Buat akun':'Masuk'} <ArrowRight size={17}/></button>
-      <p className="access-switch">{register?'Sudah punya akun?':'Belum punya akun?'} <Link to={register?'/masuk':'/daftar'}>{register?'Masuk':'Daftar sebagai mahasiswa'}</Link></p>
+      <p className="access-switch">{register?'Sudah punya akun?':'Belum punya akun?'} <Link to={(register?'/masuk':'/daftar') + (nextPath ? '?next=' + encodeURIComponent(nextPath) : '')}>{register?'Masuk':'Daftar sebagai mahasiswa'}</Link></p>
     </form>
   </section>
 }
