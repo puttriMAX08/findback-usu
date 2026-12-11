@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link,useParams } from 'react-router-dom'
 import { MapPin,Calendar,Lock } from 'lucide-react'
 import { ItemArt } from '../components/ItemCard'
@@ -5,7 +6,15 @@ import ReportActions from '../components/ReportActions'
 
 export default function Detail({items,role,act,staffOptions}) {
   const {id}=useParams(), it=items.find(i=>i.id==id)
+  const [confirmFound,setConfirmFound]=useState(false)
+  const [busyFound,setBusyFound]=useState(false)
   if(!it)return <p>Barang tidak ditemukan.</p>
+  const approvedClaim=it.status!=='Dikembalikan' && it.claims.find(c=>c.state==='Disetujui' && (c.mine || it.holds))
+  async function markFoundElsewhere(){
+    setBusyFound(true)
+    try{if(await act(id,'found-elsewhere'))setConfirmFound(false)}
+    finally{setBusyFound(false)}
+  }
   return <div className="two"><div className="box"><ItemArt item={it}/><h1>{it.name}</h1>
     <div className="meta"><MapPin size={14}/>{it.loc}</div><div className="meta"><Calendar size={14}/>{it.date}</div>
     <p>{it.cat} · {it.color}<br/>{it.desc}</p><p className="note"><Lock size={14}/> Ciri khusus dan percakapan klaim bersifat pribadi.</p></div>
@@ -16,15 +25,27 @@ export default function Detail({items,role,act,staffOptions}) {
       {role==='staff' && it.holds && !it.inArchive && <form className="compact-action" onSubmit={e=>{e.preventDefault();act(id,'storage',{location:new FormData(e.currentTarget).get('location')})}}><input name="location" required placeholder="Lokasi penyimpanan" aria-label="Lokasi penyimpanan baru"/><button className="btn alt sm">Simpan lokasi</button></form>}
       {it.deposit && <><p>Tunjukkan kode penitipan ini saat menyerahkan barang.</p><div className="code">{it.deposit}</div></>}
       {it.secret && <details><summary>Ciri khusus untuk verifikasi</summary><p>{it.secret}</p></details>}
-      {it.type==='hilang' && it.owner==='saya' && !it.cancelled && it.status!=='Sudah ditemukan' && <div className="row"><button className="btn alt" onClick={()=>act(id,'still-lost')}>{it.inactive?'Aktifkan kembali':'Masih dicari'}</button><button className="btn" onClick={()=>act(id,'found-elsewhere')}>Barang sudah saya temukan</button></div>}
-      {it.related.map(f=><p key={f.id}>Temuan terkait · <Link to={'/barang/'+f.id}>{f.name}</Link></p>)}
+      {it.type==='hilang' && it.owner==='saya' && !it.cancelled && it.status!=='Sudah ditemukan' && (
+        confirmFound ? <div className="confirm-box">
+          <p className="note">Tandai <b>{it.name}</b> sudah ditemukan? Laporan akan ditutup dan dipindahkan ke arsip.</p>
+          <div className="row"><button className="btn" type="button" disabled={busyFound} onClick={markFoundElsewhere}>Ya, sudah ditemukan</button><button className="btn alt" type="button" disabled={busyFound} onClick={()=>setConfirmFound(false)}>Batal</button></div>
+        </div> : <div className="confirm-box">
+          <div className="row"><button className="btn alt" type="button" onClick={()=>act(id,'still-lost')}>{it.inactive?'Aktifkan kembali':'Masih dicari'}</button><button className="btn" type="button" onClick={()=>setConfirmFound(true)}>Barang sudah saya temukan</button></div>
+          {it.inactive && <small className="meta">Laporan ini tidak aktif. Klik Aktifkan kembali agar tampil di daftar utama.</small>}
+        </div>
+      )}
+      {it.related.length>0 && <div className="note action-note"><b>Ada {it.related.length} laporan temuan terhubung dengan barang ini</b><div className="related-links">{it.related.map(f=><Link key={f.id} to={'/barang/'+f.id}>Periksa temuan: {f.name}</Link>)}</div></div>}
       {it.linkedLost && <p><Link to={'/barang/'+it.linkedLost}>Lihat laporan kehilangan terkait</Link></p>}
       {it.canDeposit && <form className="row" onSubmit={e=>{e.preventDefault();act(id,'deposit',{to:new FormData(e.currentTarget).get('to')})}}><select aria-label="Tujuan penitipan" name="to">{staffOptions.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select><button className="btn alt">Titipkan ke petugas</button></form>}
       {it.deposit && <button className="btn alt" onClick={()=>act(id,'cancel-deposit')}>Batalkan penitipan</button>}
-      <div className="row">{it.canClaim && <Link className="btn" to={'/klaim/'+id}>Ajukan klaim</Link>}
-      {!role && it.type==='temuan' && it.status!=='Dikembalikan' && <Link className="btn" to="/masuk">Masuk untuk klaim</Link>}
-      {it.type==='hilang' && !it.inArchive && (role==='user' || role==='staff') && <Link className="btn alt" to={'/lapor/temuan?hilang='+id}>Saya menemukan barang ini</Link>}
-      {it.receive && <Link className="btn" to="/petugas">Konfirmasi titipan</Link>}</div>
+      <div className="row report-actions">
+        {approvedClaim && <Link className="btn" to={'/serah-terima/'+id}>Lanjut ke serah terima</Link>}
+        {it.canClaim && <Link className="btn" to={'/klaim/'+id}>Ajukan klaim</Link>}
+        {!role && it.type==='temuan' && it.status!=='Dikembalikan' && <Link className="btn" to={'/masuk?next='+encodeURIComponent('/klaim/'+id)}>Masuk untuk klaim</Link>}
+        {it.type==='hilang' && !it.inArchive && (role==='user' || role==='staff') && <Link className="btn alt" to={'/lapor/temuan?hilang='+id}>Saya menemukan barang ini</Link>}
+        {!role && it.type==='hilang' && !it.inArchive && <Link className="btn alt" to={'/masuk?next='+encodeURIComponent('/lapor/temuan?hilang='+id)}>Masuk jika menemukan barang ini</Link>}
+        {it.receive && <Link className="btn" to="/petugas">Konfirmasi titipan</Link>}
+      </div>
       <ReportActions item={it} act={act}/></div>
       {it.claims.length>0 && <div className="box"><h2>Klaim barang</h2>{it.arbitration && <p className="note">Admin meninjau bukti dan keberatan sebelum serah terima.</p>}
         {it.claims.map((c,k)=><p key={c.id}><Link to={'/klaim/'+id+'/chat?klaim='+c.id}>{c.mine?'Klaim saya':'Berkas klaim '+(k+1)}</Link> · {c.state}</p>)}</div>}

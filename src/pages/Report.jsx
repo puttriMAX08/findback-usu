@@ -6,36 +6,41 @@ import { CATS } from '../data/categories'
 import { LOKASI_PRESET } from '../data/lokasi'
 import { futureReportDateError, reportToday } from '../data/reportDate'
 
+function splitLocation(loc) {
+  if (!loc) return { preset: LOKASI_PRESET[0], detail: '' }
+  const preset = LOKASI_PRESET.find(location => loc === location || loc.startsWith(location + ' - ')) || 'lain'
+  return { preset, detail: preset === 'lain' ? loc : loc.slice(preset.length + 3) }
+}
+
 export default function Report({ role, items, ...props }) {
   const { id, type } = useParams()
   const item = id ? items.find(item => String(item.id) === id) : null
 
   return <Need role={role} roles={['user', 'staff']}>
     {id && !item?.editMode ? <div className="box narrow"><h1>Edit laporan</h1><p>Edit laporan tidak tersedia untuk akun atau tahap ini.</p><Link to={`/barang/${id}`}>Lihat detail barang</Link></div> :
-      <ReportForm key={item?.editMode || type} item={item} type={item?.type || type} role={role} {...props}/>}
+      <ReportForm key={item?.editMode || type} item={item} items={items} type={item?.type || type} role={role} {...props}/>}
   </Need>
 }
 
-function ReportForm({ role, item, type, create, act, staffOptions }) {
+function ReportForm({ role, item, items = [], type, create, act, staffOptions }) {
   const found = type === 'temuan'
   const [original] = useState(item)
+  const [query]=useSearchParams()
+  const linkedLostId = found ? query.get('hilang') : null
+  const linkedLostItem = !original && linkedLostId ? items.find(i => String(i.id) === linkedLostId && i.type === 'hilang') : null
+  const source = original || linkedLostItem
   const fullEdit = !original || original.editMode === 'full'
   const [f, setF] = useState(() => ({
-    name: original?.name ?? '', cat: original?.cat ?? CATS[0], color: original?.color ?? '',
+    name: source?.name ?? '', cat: source?.cat ?? CATS[0], color: source?.color ?? '',
     date: original?.date ?? '', desc: original?.desc ?? '', secret: original?.editSecret ?? '',
   }))
-  const [query]=useSearchParams()
   const navigate = useNavigate()
   const [requestId]=useState(()=>original ? null : crypto.randomUUID())
   const [photo,setPhoto]=useState(), [removePhoto,setRemovePhoto]=useState(false)
   const [titip,setTitip]=useState(false), [to,setTo]=useState('satpam')
-  const [lokPilih,setLokPilih]=useState(() => original
-    ? LOKASI_PRESET.find(location => original.loc === location || original.loc.startsWith(location + ' - ')) || 'lain'
-    : LOKASI_PRESET[0])
-  const [lokDetail,setLokDetail]=useState(() => {
-    if (!original) return ''
-    return lokPilih === 'lain' ? original.loc : original.loc.slice(lokPilih.length + 3)
-  })
+  const initialLoc = splitLocation(source?.loc)
+  const [lokPilih,setLokPilih]=useState(initialLoc.preset)
+  const [lokDetail,setLokDetail]=useState(initialLoc.detail)
   const [done, setDone] = useState(null)
   const [busy, setBusy] = useState(false)
   const detailPath = original ? `/barang/${original.id}` : role === 'staff' ? '/petugas' : '/'
@@ -66,15 +71,25 @@ function ReportForm({ role, item, type, create, act, staffOptions }) {
   if (done) return (
     <div className="box narrow">
       <h1>Laporan terkirim</h1>
-      {done.code && <><p>Tunjukkan kode ini ke petugas saat menyerahkan barang:</p><div className="code">{done.code}</div></>}
-      <Link className="btn" style={{ marginTop: 16 }} to={`/barang/${done.id}`}>Lihat laporan</Link>
+      {done.code ? (
+        <><p>Tunjukkan kode ini ke petugas saat menyerahkan barang:</p><div className="code">{done.code}</div></>
+      ) : (
+        <p className="note">{found
+          ? 'Laporan temuan sudah tayang. Pantau notifikasi atau detail barang bila pemilik mengajukan klaim.'
+          : 'Laporan kehilangan sudah tayang. Cek halaman Notifikasi secara berkala untuk melihat kecocokan temuan.'}</p>
+      )}
+      <div className="row report-actions">
+        <Link className="btn" to={`/barang/${done.id}`}>Lihat laporan</Link>
+        <Link className="btn alt" to="/">Kembali ke daftar barang</Link>
+      </div>
     </div>
   )
   return (
       <form className="box report-form" onSubmit={submit}>
         <h1>{original ? 'Edit laporan' : role === 'staff' && found ? 'Catat barang temuan' : found ? 'Lapor barang temuan' : 'Lapor barang hilang'}</h1>
         {!fullEdit && <p className="note">Pada tahap ini, kamu dapat mengubah lokasi dan deskripsi publik.</p>}
-        {!original && found && query.get('hilang') && <p className="note">Terhubung ke laporan kehilangan #{query.get('hilang')}.</p>}
+        {linkedLostItem ? <p className="note">Terhubung ke laporan kehilangan <b>{linkedLostItem.name}</b> (#{linkedLostItem.id}). Detail barang dan lokasi awal sudah diisi otomatis—sesuaikan bila berbeda.</p>
+          : (!original && linkedLostId && <p className="note">Terhubung ke laporan kehilangan #{linkedLostId}.</p>)}
         <fieldset><legend>Informasi barang</legend>
           <label>Nama barang<input required disabled={!fullEdit} value={f.name} onChange={set('name')}/></label>
           <div className="field-pair"><label>Kategori<select disabled={!fullEdit} value={f.cat} onChange={set('cat')}>{CATS.map(c=><option key={c}>{c}</option>)}</select></label>

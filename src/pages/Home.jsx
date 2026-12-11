@@ -9,7 +9,7 @@ import { AREA, inArea } from '../data/lokasi'
 export default function Home({ items, role }) {
   const [q,setQ] = useState(''), [type,setType] = useState(''), [cat,setCat] = useState(''), [date,setDate] = useState(''), [area,setArea] = useState('')
   const [archive,setArchive]=useState(false)
-  const go = (t) => role === 'admin' ? '/admin' : !role ? '/masuk' : '/lapor/' + t
+  const go = (t) => role === 'admin' ? '/admin' : !role ? '/masuk?next=' + encodeURIComponent('/lapor/' + t) : '/lapor/' + t
   const list = items.filter(i => !i.cancelled && i.inArchive===archive && (!type || i.type === type) && (!cat || i.cat === cat) && (!date || i.date === date) && (!area || inArea(i.loc, area)) && (i.name+' '+i.loc).toLowerCase().includes(q.trim().toLowerCase()))
   const areas = [['', 'Semua'], ...AREA.map(a => [a.id, a.label]), ['lainnya', 'Lainnya']]
   const tabs = [['','Semua'],['hilang','Hilang'],['temuan','Temuan']]
@@ -24,7 +24,7 @@ export default function Home({ items, role }) {
       <Link to={go('hilang')} className="cta-card lost"><span className="cta-icon"><SearchX size={23} aria-hidden="true"/></span><span className="cta-copy"><b>Saya kehilangan barang</b><small>Cantumkan lokasi terakhir dan ciri barang.</small></span><ArrowRight className="cta-arrow" size={20} aria-hidden="true"/></Link>
       <Link to={go('temuan')} className="cta-card found"><span className="cta-icon"><HandHeart size={23} aria-hidden="true"/></span><span className="cta-copy"><b>Saya menemukan barang</b><small>Catat temuan atau titipkan kepada petugas.</small></span><ArrowRight className="cta-arrow" size={20} aria-hidden="true"/></Link>
     </section>}
-    <section id="laporan"><div className="section-heading"><div><h2>Daftar barang</h2></div><span className="result-count">{list.length} laporan</span></div>
+    <section id="laporan"><div className="section-heading"><div><h2>Daftar barang</h2></div><span className="result-count" aria-live="polite"><strong>{list.length}</strong><span>laporan</span></span></div>
     <div className="section-tabs" role="group" aria-label="Status laporan">{[[false,'Laporan aktif'],[true,'Arsip']].map(([value,label])=><button key={label} aria-pressed={archive===value} onClick={()=>setArchive(value)}>{label}</button>)}</div>
     <div className="tools"><div className="tabs" role="group" aria-label="Jenis laporan">{tabs.map(([v,label])=><button key={v} aria-pressed={type===v} onClick={()=>setType(v)}>{label}</button>)}</div>
       <div className="filters"><div className="search"><Search size={17}/><input aria-label="Cari barang atau lokasi" placeholder="Cari mis. charger, Lab, Pendopo..." value={q} onChange={e=>setQ(e.target.value)}/></div>
