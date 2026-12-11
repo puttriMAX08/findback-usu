@@ -1,4 +1,5 @@
 import { AREA, inArea } from '../src/data/lokasi.js'
+import { parseReportDate } from '../src/data/reportDate.js'
 
 const DAY = 86400000
 export const services = {
@@ -12,17 +13,39 @@ export function hasTransaction(items, lost) {
     (i.target || i.claims.some(c=>c.state!=='Ditolak')))
 }
 
+const commonWords = new Set(['barang','hilang','temuan','ditemukan','kehilangan','yang','dan','dengan','untuk','dari','pada','di','ke','ada','ini','itu'])
+const normalize = (value = '') => value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+
+function textPoints(first, second, weight) {
+  const words = value => new Set(normalize(value).split(' ').filter(word=>word.length>=2 && !commonWords.has(word)))
+  const left=words(first), right=words(second)
+  if(!left.size || !right.size)return 0
+  const shared=[...left].filter(word=>right.has(word)).length
+  return Math.round(weight * 2 * shared / (left.size + right.size))
+}
+
 export function matching(lost, found) {
-  if (lost.type!=='hilang' || found.type!=='temuan' || lost.cat!==found.cat ||
-      lost.author===found.author || inArchive(lost) || inArchive(found) || lost.archived || found.archived) return []
-  const reasons=['kategori']
-  if(lost.color.toLowerCase()===found.color.toLowerCase()) reasons.push('warna')
-  if(AREA.some(a=>inArea(lost.loc,a.id) && inArea(found.loc,a.id))) reasons.push('area')
-  if(Math.abs(Date.parse(lost.date)-Date.parse(found.date))<=3*DAY) reasons.push('tanggal berdekatan')
-  const words = text => text.toLowerCase().match(/[\p{L}\d]{4,}/gu) || []
-  const wordsFound=new Set(words(found.name+' '+found.desc))
-  if(words(lost.name+' '+lost.desc).some(w=>wordsFound.has(w))) reasons.push('nama atau deskripsi')
-  return reasons
+  if(lost.type!=='hilang' || found.type!=='temuan' || lost.author===found.author ||
+    inArchive(lost) || inArchive(found) || lost.archived || found.archived)return null
+
+  const lostLocation=normalize(lost.loc), foundLocation=normalize(found.loc)
+  const sameLocation=lostLocation && lostLocation===foundLocation
+  const sameArea=AREA.find(area=>inArea(lostLocation,area.id) && inArea(foundLocation,area.id))
+  const lostDate=parseReportDate(lost.date), foundDate=parseReportDate(found.date)
+  const days=lostDate && foundDate ? Math.abs(foundDate-lostDate)/DAY : Infinity
+  const lostColor=normalize(lost.color)
+  const factors=[
+    ['nama barang',textPoints(lost.name,found.name,20)],
+    ['deskripsi',textPoints(lost.desc,found.desc,10)],
+    ['kategori',lost.cat===found.cat ? 25 : 0],
+    ['warna',lostColor && lostColor===normalize(found.color) ? 20 : 0],
+    [sameLocation ? 'lokasi sama' : `area sama (${sameArea?.label})`,sameLocation ? 15 : sameArea ? 10 : 0],
+    [days===0 ? 'tanggal sama' : `selisih tanggal ${days} hari`,days<=3 ? 10-2*days : 0],
+  ]
+  return {
+    score:factors.reduce((total,[,points])=>total+points,0),
+    reasons:factors.filter(([,points])=>points>0).map(([reason])=>reason),
+  }
 }
 
 export function updateDeadlines(items,notify,record) {
