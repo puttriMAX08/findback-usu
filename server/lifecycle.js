@@ -6,9 +6,9 @@ export const services = {
   kebersihan: {name:'Layanan Kebersihan Fasilkom-TI', location:'Ruang petugas kebersihan'},
 }
 export const personal = u => ['user','staff'].includes(u?.role)
-export const inArchive = i => Boolean(i.returned || i.inactive)
+export const inArchive = i => Boolean(i.returned || i.inactive || i.cancelled)
 export function hasTransaction(items, lost) {
-  return items.some(i=>i.linkedLost===lost.id && !i.archived && !i.returned &&
+  return items.some(i=>i.linkedLost===lost.id && !i.archived && !inArchive(i) &&
     (i.target || i.claims.some(c=>c.state!=='Ditolak')))
 }
 

@@ -23,6 +23,27 @@ const timestamp = () => new Date().toLocaleString('id-ID', {timeZone:'Asia/Jakar
 const APPEAL_WINDOW_MS = 2 * 60_000 // Durasi singkat khusus simulasi kelas.
 const digits = () => String(randomInt(100000, 1000000))
 const publicUser = ({id,name,role}) => ({id,name,role})
+const limitedFields = ['loc', 'desc']
+
+function image(value) {
+  if(!value)return undefined
+  check(typeof value==='string' && value.length<=180000 && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(value),'Lampiran JPEG tidak valid atau terlalu besar.',400)
+  return value
+}
+
+const reportFields = {
+  name:['nama barang', value=>field(value,'nama barang',120)],
+  cat:['kategori', value=>{check(CATS.includes(value),'Kategori belum sesuai.',400);return value}],
+  color:['warna', value=>field(value,'warna',80)],
+  loc:['lokasi', value=>field(value,'lokasi',160)],
+  date:['tanggal', value=>{
+    check(typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)),'Tanggal belum sesuai.',400)
+    return value
+  }],
+  desc:['deskripsi publik', value=>value?field(value,'deskripsi'):''],
+  secret:['ciri khusus rahasia', (value,type)=>type==='temuan' || value?field(value,'ciri khusus rahasia'):''],
+  photo:['foto', image],
+}
 
 export function createStore() {
   const accounts = new Map(initialAccounts.map(u => [u.id, {
@@ -70,6 +91,7 @@ export function createStore() {
     return session(account)
   }
   function status(i) {
+    if(i.cancelled)return 'Laporan dibatalkan'
     if(i.inactive)return 'Diarsipkan karena tidak aktif'
     if(i.returned) return i.type==='hilang'?'Sudah ditemukan':'Dikembalikan'
     if(i.target) return 'Menunggu diserahkan'
@@ -78,23 +100,37 @@ export function createStore() {
     if(i.type==='hilang') return 'Dicari'
     return accounts.get(i.custodian)?.role==='staff'?'Dititipkan ke petugas':'Disimpan penemu'
   }
+  function canSeeReport(i,u) {
+    return !i.archived && (!i.cancelled || i.author===u?.id || u?.role==='admin')
+  }
+  function editMode(i,u) {
+    if(!personal(u) || i.author!==u.id || i.cancelled || i.returned)return null
+    const related=i.type==='hilang'?items.filter(found=>found.linkedLost===i.id && !found.archived && !inArchive(found)):[]
+    if([i,...related].some(item=>item.claims.some(c=>c.state==='Disetujui')))return null
+    if(i.target || i.claims.length || (i.custodian && i.custodian!==i.author) || hasTransaction(related,i))return 'limited'
+    return 'full'
+  }
   function view(i,u) {
-    const me=u?.id, mine=i.author===me, holds=i.custodian===me
+    const me=u?.id, mine=i.author===me, holds=!i.cancelled && i.custodian===me
     const mediator=u?.role==='admin' && (i.arbitration || i.complaints.some(c=>!c.result))
     const reviewer=i.arbitration?mediator:holds
     const involved=holds || mediator
     const {id,type,name,cat,color,loc,date,desc,log,linkedLost,photo}=i
-    const related=type==='hilang'?items.filter(f=>!f.archived && f.linkedLost===id).map(f=>({id:f.id,name:f.name})):[]
-    return {id,type,name,cat,color,loc,date,desc,log,linkedLost,photo,related,
+    const related=type==='hilang'?items.filter(f=>f.linkedLost===id && canSeeReport(f,u)).map(f=>({id:f.id,name:f.name})):[]
+    const linked=items.find(l=>l.id===linkedLost)
+    const mode=editMode(i,u)
+    return {id,type,name,cat,color,loc,date,desc,log,linkedLost:linked && canSeeReport(linked,u)?linkedLost:undefined,photo,related,
+      cancelled:!!i.cancelled, editMode:mode, canCancelReport:mode==='full', reportVersion:mode?(i.reportVersion || 0):undefined,
+      editSecret:mode==='full'?i.secret:undefined,
       inArchive:inArchive(i), inactive:!!i.inactive, service:services[i.target || i.custodian]?.name,
       storage:holds || mediator ? i.storage || services[i.custodian]?.location : undefined,
       canComplain:personal(u) && i.returned && i.type==='temuan' && !i.complaints.some(c=>c.actor===me),
       complaints:i.complaints.filter(c=>c.actor===me || u?.role==='admin').map(({id,text,result})=>({id,text,result})),
       status:status(i),owner:mine?'saya':'',keeper:accounts.get(i.custodian)?.name,holder:i.custodian?(accounts.get(i.custodian).role==='staff'?'petugas':'penemu'):'',
       target:accounts.get(i.target)?.name, deposit:mine?i.deposit:null, receive:!!me && i.target===me, holds, secret:involved?i.secret:undefined,
-      canClaim:personal(u) && !mine && !holds && !i.target && !i.returned && i.type==='temuan' && !i.claims.some(c=>c.actor===me || c.pickup),
+      canClaim:personal(u) && !i.cancelled && !mine && !holds && !i.target && !i.returned && i.type==='temuan' && !i.claims.some(c=>c.actor===me || c.pickup),
       canDeposit:holds && u?.role==='user' && !i.target && !i.returned && !i.claims.some(c=>c.state==='Disetujui'),
-      reviewer, arbitration:i.arbitration, handoverStarted:i.claims.some(c=>c.pickup), appealUntil:i.claims.some(c=>c.actor===me) ? i.claims.find(c=>c.state==='Disetujui')?.waitUntil : undefined, canArchive:u?.role==='admin' && !i.complaints.length && !hasTransaction(items,i) && !i.claims.length && !i.target && (i.type==='hilang' || i.returned),
+      reviewer, arbitration:i.arbitration, handoverStarted:i.claims.some(c=>c.pickup), appealUntil:i.claims.some(c=>c.actor===me) ? i.claims.find(c=>c.state==='Disetujui')?.waitUntil : undefined, canArchive:u?.role==='admin' && !i.cancelled && !i.complaints.length && !hasTransaction(items,i) && !i.claims.length && !i.target && (i.type==='hilang' || i.returned),
       claims:i.claims.filter(c=>involved || c.actor===me).map(c=>({
         id:c.id, mine:c.actor===me,state:c.state,waitUntil:c.waitUntil,version:c.version,attachment:c.attachment,evidence:c.evidence,reason:c.reason,appeal:c.appeal,
         messages:c.messages, pickup:!!c.pickup, locked:c.pickup?.attempts>=5, code:c.actor===me?c.pickup?.code:undefined
@@ -107,13 +143,8 @@ export function createStore() {
       for(const found of items){const reasons=matching(lost,found);if(reasons.length)matches.push({lost:lost.id,found:found.id,reasons})}
     }
     matches.sort((a,b)=>b.reasons.length-a.reasons.length)
-    return {matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:items.filter(i=>!i.archived).map(i=>view(i,u)),accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
+    return {matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:items.filter(i=>canSeeReport(i,u)).map(i=>view(i,u)),accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
       notices:notices.filter(n=>n.id===u?.id)}
-  }
-  function image(value) {
-    if(!value)return undefined
-    check(typeof value==='string' && value.length<=180000 && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(value),'Lampiran JPEG tidak valid atau terlalu besar.',400)
-    return value
   }
   function create(u,b) {
     sweep()
@@ -122,15 +153,12 @@ export function createStore() {
     if(key && submissions.has(key))return submissions.get(key)
     const type=b.type, found=type==='temuan'
     check(found || type==='hilang','Jenis laporan tidak sesuai.',400)
-    const name=field(b.name,'nama barang',120),color=field(b.color,'warna',80),loc=field(b.loc,'lokasi',160)
-    check(CATS.includes(b.cat) && /^\d{4}-\d{2}-\d{2}$/.test(b.date) && Number.isFinite(Date.parse(b.date)),'Kategori atau tanggal belum sesuai.',400)
-    const desc=b.desc?field(b.desc,'deskripsi'):'' ,secret=found?field(b.secret,'ciri khusus rahasia'):b.secret?field(b.secret,'ciri khusus rahasia'):''
+    const fields=Object.fromEntries(Object.entries(reportFields).map(([key,[,parse]])=>[key,parse(b[key],type)]))
     const target=found && b.titip && u.role!=='staff'?field(b.to,'tujuan penitipan',40):null
     if(target)check(accounts.get(target)?.role==='staff' && accounts.get(target).active,'Petugas belum aktif.')
     const linkedLost=b.linkedLost ? items.find(entry=>entry.id===Number(b.linkedLost) && entry.type==='hilang' && !inArchive(entry) && !entry.archived) : null
     check(!b.linkedLost || (found && linkedLost),'Laporan kehilangan terkait tidak tersedia.',400)
-    const photo=image(b.photo)
-    const i={complaints:[],storage:found && u.role==='staff'?services[u.id]?.location:null,photo,linkedLost:linkedLost?.id,id:++sequence,type,name,color,loc,date:b.date,cat:b.cat,desc,secret,author:u.id,custodian:found?u.id:null,target,deposit:target?digits():null,arbitration:false,returned:false,archived:false,claims:[],log:[]}
+    const i={...fields,complaints:[],storage:found && u.role==='staff'?services[u.id]?.location:null,linkedLost:linkedLost?.id,id:++sequence,type,author:u.id,custodian:found?u.id:null,target,deposit:target?digits():null,arbitration:false,returned:false,archived:false,claims:[],log:[]}
     items.unshift(i);record(i,'Laporan dibuat');
     for(const entry of items){
       const lost=found?entry:i, candidate=found?i:entry
@@ -139,10 +167,39 @@ export function createStore() {
     if(linkedLost){record(linkedLost,'Laporan temuan terkait ditambahkan');linkedLost.reminded=0}
     if(linkedLost)notify(linkedLost.author,i,'Ada temuan yang dihubungkan ke laporan kehilanganmu.');const result={id:i.id,code:i.deposit};if(key)submissions.set(key,result);return result
   }
+  function editReport(i,b,mode) {
+    check(mode,'Laporan tidak dapat diedit pada tahap ini.')
+    check(b.version===(i.reportVersion || 0),'Laporan sudah diperbarui. Buka kembali formulir edit.')
+    const keys=Object.keys(b).filter(key=>key!=='version')
+    check(keys.every(key=>Object.hasOwn(reportFields,key)),'Ada isian yang tidak dapat diedit.',400)
+    check(mode==='full' || keys.every(key=>limitedFields.includes(key)),'Pada tahap ini hanya lokasi dan deskripsi publik yang dapat diedit.')
+    const changes=keys.map(key=>[key,reportFields[key][1](b[key],i.type)]).filter(([key,value])=>i[key]!==value)
+    if(!changes.length)return
+    Object.assign(i,Object.fromEntries(changes))
+    i.reportVersion=(i.reportVersion || 0)+1
+    i.reminded=0
+    record(i,'Pelapor memperbarui laporan ('+changes.map(([key])=>reportFields[key][0]).join(', ')+')')
+    const recipients=new Set([i.target,i.custodian,...(i.arbitration?['admin']:[])])
+    for(const c of i.claims){
+      if(c.state==='Menunggu')c.version++
+      recipients.add(c.actor)
+    }
+    recipients.delete(i.author)
+    for(const id of recipients)notify(id,i,'Pelapor memperbarui informasi barang.')
+  }
   function act(u,id,action,b) {
     sweep()
-    const i=items.find(i=>i.id===Number(id) && !i.archived)
+    const i=items.find(i=>i.id===Number(id) && !i.archived && !i.cancelled)
     check(i,'Laporan tidak ditemukan.',404)
+    if(action==='edit-report' || action==='cancel-report'){
+      allow(personal(u) && i.author===u.id)
+      const mode=editMode(i,u)
+      if(action==='edit-report'){editReport(i,b,mode);return}
+      check(mode==='full','Laporan tidak dapat dibatalkan pada tahap ini.')
+      i.cancelled=true
+      record(i,'Laporan dibatalkan oleh pelapor')
+      return
+    }
     if(action==='complain'){
       allow(personal(u));check(i.returned && i.type==='temuan','Pengaduan ini untuk barang yang telah dikembalikan.')
       check(!i.complaints.some(c=>c.actor===u.id),'Pengaduan Anda sudah tercatat.')
@@ -239,7 +296,7 @@ export function createStore() {
     c.pickup.attempts++;check(c.pickup.code===b.code,'Kode pengambilan salah.')
     c.pickup=null;i.returned=true;record(i,'Penyimpan mengonfirmasi penyerahan. Barang dikembalikan.')
     const lost=items.find(l=>l.id===i.linkedLost)
-    if(lost && !lost.archived && !lost.returned && lost.author===c.actor){
+    if(lost && !lost.archived && !lost.cancelled && !lost.returned && lost.author===c.actor){
       lost.returned=true;lost.inactive=false;record(lost,'Barang diterima pelapor melalui serah terima temuan terkait')
     }
     for(const recipient of new Set([c.actor,i.author,i.custodian]))notify(recipient,i,'Serah terima selesai.')
