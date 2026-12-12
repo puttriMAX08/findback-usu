@@ -20,6 +20,7 @@ export function createMemoryState() {
   const notices = []
   const notifiedMatches = new Set()
   const submissions = new Map()
+  const directChats = []
   const items = structuredClone(seed).map(raw => {
     const found = raw.type === 'temuan', pending = raw.id === 5
     const author = raw.id === 2 ? 'nia' : raw.id === 4 ? 'bima' : 'ari'
@@ -27,5 +28,5 @@ export function createMemoryState() {
     const {owner, code, holder, keeper, ...fields} = raw
     return {...fields, complaints:[], lastActivity:Date.now(), author, custodian, target:pending?'kebersihan':null, deposit:pending?digits():null, secret:({1:'Ada kartu perpustakaan dan sobekan tiket biru di saku dalam.',3:'Huruf A tergores di belakang kepala kunci.',5:'Selubung kartu bertanda bintang kecil.'})[raw.id] || '', claims:[], returned:raw.status==='Dikembalikan', arbitration:false, archived:false}
   })
-  return { accounts, sessions, notices, notifiedMatches, submissions, items, sequence: Math.max(0, ...items.map(item => item.id)) }
+  return { accounts, sessions, notices, notifiedMatches, submissions, directChats, items, sequence: Math.max(0, ...items.map(item => item.id)) }
 }

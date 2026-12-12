@@ -11,7 +11,7 @@ const APPEAL_WINDOW_MS = 2 * 60_000 // Durasi singkat khusus simulasi kelas.
 const limitedFields = ['loc', 'desc']
 
 export function createStore(state = createMemoryState()) {
-  const { accounts, items, notices, notifiedMatches, submissions } = state
+  const { accounts, items, notices, notifiedMatches, submissions, directChats = [] } = state
   const { editMode, matchesFor, snapshot, search } = createReportQueries(state)
   const notify = (id,item,text,matchKey) => { if(id) notices.unshift({id,item:item.id,text,time:timestamp(),matchKey}) }
   const record = (item,text) => {
@@ -107,6 +107,15 @@ export function createStore(state = createMemoryState()) {
       check(!i.complaints.length && !hasTransaction(items,i) && !i.claims.length && !i.target && (i.type==='hilang' || i.returned),'Laporan dengan titipan, barang aktif, atau riwayat klaim harus dipertahankan.')
       field(b.reason,'alasan moderasi'); record(i,'Laporan diarsipkan oleh admin');i.archiveReason=b.reason.trim();i.archived=true;return
     }
+    if(action==='read-chat'){
+      const c=i.claims.find(c=>c.id===b.claim)
+      check(c,'Klaim tidak ditemukan.',404)
+      const mine=u.id===c.actor, holds=u.id===i.custodian, mediator=u.role==='admin' && i.arbitration
+      allow(mine || holds || mediator)
+      c.lastRead=c.lastRead || {}
+      c.lastRead[u.id]=c.messages.length
+      return
+    }
     check(!i.returned && i.type==='temuan','Transaksi barang sudah ditutup atau jenis laporan tidak sesuai.')
     if(action==='deposit'){
       allow(u.id===i.custodian && u.role==='user');check(!i.target && !i.claims.some(c=>c.state==='Disetujui'),'Penitipan tidak tersedia.')
@@ -142,8 +151,9 @@ export function createStore(state = createMemoryState()) {
     if(action==='message'){
       allow(mine || holds || mediator)
       const text=field(b.text,'pesan')
-      c.version++;c.messages.push({by:mine?'Pengaju':holds?'Penyimpan':'Admin',text,time:timestamp()})
-      for(const recipient of new Set([c.actor,i.custodian,...(i.arbitration?['admin']:[])]))if(recipient!==u.id)notify(recipient,i,'Pesan baru pada klaim.')
+      c.version++;c.messages.push({actor:u.id,by:mine?'Pengaju':holds?'Penyimpan':'Admin',text,time:timestamp()})
+      c.lastRead=c.lastRead || {}
+      c.lastRead[u.id]=c.messages.length
       return
     }
     if(action==='appeal'){
@@ -160,7 +170,8 @@ export function createStore(state = createMemoryState()) {
       const reason=field(b.reason,'alasan keputusan')
       c.version++;c.waitUntil=action==='approve' && i.claims.some(other=>other!==c && other.state==='Ditolak') ? Date.now()+APPEAL_WINDOW_MS : 0
       c.state=action==='approve'?'Disetujui':'Ditolak';c.reason=reason
-      c.messages.push({by:mediator?'Admin':'Penyimpan',text:c.state+' — '+reason,time:timestamp()})
+      c.messages.push({actor:u.id,by:mediator?'Admin':'Penyimpan',text:c.state+' — '+reason,time:timestamp()})
+      c.lastRead={...(c.lastRead || {}),[u.id]:c.messages.length}
       record(i,'Keputusan klaim dicatat');notify(c.actor,i,'Klaim '+c.state.toLowerCase()+'. Lihat alasan pada detail.');return
     }
     check(c.state==='Disetujui','Hanya klaim yang disetujui dapat masuk ke serah terima.')
@@ -183,10 +194,39 @@ export function createStore(state = createMemoryState()) {
     for(const recipient of new Set([c.actor,i.author,i.custodian]))notify(recipient,i,'Serah terima selesai.')
   }
 
+  function sendDirectMessage(u, peerId, b = {}) {
+    const peer = accounts.get(peerId)
+    check(peer && peer.active && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
+    const text = b.text ? field(b.text, 'pesan') : ''
+    const attachment = image(b.attachment)
+    check(text || attachment, 'Tulis pesan atau lampirkan foto.')
+    let chat = directChats.find(c => c.participants.includes(u.id) && c.participants.includes(peerId))
+    if (!chat) {
+      chat = { id: randomUUID(), participants: [u.id, peerId], itemId: null, messages: [], lastRead: {} }
+      directChats.push(chat)
+    }
+    if (b.itemId) {
+      const item = items.find(entry => entry.id === Number(b.itemId) && !entry.archived && !entry.cancelled)
+      if (item) chat.itemId = item.id
+    }
+    chat.messages.push({ id: randomUUID(), from: u.id, byName: u.name, role: u.role, text, attachment, time: timestamp() })
+    chat.lastRead[u.id] = chat.messages.length
+    return { id: chat.id }
+  }
+
+  function readDirectChat(u, peerId) {
+    const peer = accounts.get(peerId)
+    check(peer && peer.active && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
+    const chat = directChats.find(c => c.participants.includes(u.id) && c.participants.includes(peerId))
+    if (chat) chat.lastRead[u.id] = chat.messages.length
+  }
+
   return {
     ...createAccountsService(state),
     create,
     act,
+    sendDirectMessage,
+    readDirectChat,
     snapshot(actor) {
       sweep()
       return snapshot(actor)

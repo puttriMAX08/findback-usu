@@ -379,3 +379,32 @@ test('transaksi temuan tertaut membatasi edit dan pembatalan laporan kehilangan'
   assert.equal(item(owner,2).editMode,null)
   assert.throws(()=>db.act(owner,2,'edit-report',{version:0,loc:'Pendopo'}),{status:409})
 })
+
+test('chat sesama akun dan notifikasi chat terpisah dari kabar laporan',()=>{
+  const {db,finder,owner,other,item}=setup()
+  assert.equal(db.snapshot(null).chatPeers.length,0)
+  assert.equal(db.snapshot(null).chatUnread,0)
+  assert.ok(db.snapshot(owner).chatPeers.some(p=>p.id==='ari'))
+  assert.equal(db.snapshot(owner).chatPeers.some(p=>p.id==='nia'),false)
+
+  db.sendDirectMessage(owner,finder.id,{text:'Halo, apakah kunci masih disimpan?',itemId:3})
+  assert.equal(db.snapshot(owner).chatUnread,0)
+  assert.equal(db.snapshot(finder).chatUnread,1)
+  assert.equal(db.snapshot(other).directChats.length,0)
+  assert.equal(db.snapshot(finder).directChats[0].itemId,3)
+
+  db.readDirectChat(finder,owner.id)
+  assert.equal(db.snapshot(finder).chatUnread,0)
+
+  db.act(owner,3,'claim',{evidence:'Ada goresan huruf A'})
+  const claim=item(finder).claims[0]
+  const noticeCountBefore=db.snapshot(finder).notices.length
+  db.act(owner,3,'message',{claim:claim.id,text:'Ini detail tambahannya'})
+  assert.equal(db.snapshot(finder).notices.length,noticeCountBefore)
+  assert.equal(db.snapshot(finder).chatUnread,1)
+  assert.equal(item(finder).claims[0].unread,1)
+
+  db.act(finder,3,'read-chat',{claim:claim.id})
+  assert.equal(db.snapshot(finder).chatUnread,0)
+  assert.equal(item(finder).claims[0].unread,0)
+})
