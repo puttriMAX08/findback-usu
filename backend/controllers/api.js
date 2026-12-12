@@ -1,3 +1,5 @@
+import { isDevOutboxEnabled } from '../services/whatsappProvider.js'
+
 function clientIp(req) {
   const forwarded = req.get('x-forwarded-for')
   if (forwarded) return forwarded.split(',')[0].trim()
@@ -41,6 +43,22 @@ export function createPublicControllers(store) {
     async reportIdentityDispute(req, res) {
       res.status(201).json(await store.reportIdentityDispute(req.body || {}, { ip: clientIp(req) }))
     },
+    async devWaOutboxList(req, res) {
+      if (!isDevOutboxEnabled()) return res.status(404).json({ error: 'Halaman simulasi WA hanya aktif di mode dev/demo.' })
+      res.json(await store.devOutboxList())
+    },
+    async devWaOutboxProcess(req, res) {
+      if (!isDevOutboxEnabled()) return res.status(404).json({ error: 'Halaman simulasi WA hanya aktif di mode dev/demo.' })
+      res.json(await store.devOutboxProcess())
+    },
+    async devWaOutboxDeliver(req, res) {
+      if (!isDevOutboxEnabled()) return res.status(404).json({ error: 'Halaman simulasi WA hanya aktif di mode dev/demo.' })
+      res.json(await store.devOutboxDeliver(req.params.id))
+    },
+    async devWaOutboxRetry(req, res) {
+      if (!isDevOutboxEnabled()) return res.status(404).json({ error: 'Halaman simulasi WA hanya aktif di mode dev/demo.' })
+      res.json(await store.devOutboxRetry(req.params.id))
+    },
   }
 }
 
@@ -62,6 +80,13 @@ export function createPrivateControllers(store) {
     },
     async verifyWhatsappChange(req, res) {
       res.json(await store.verifyWhatsappChange(req.actor, req.body || {}))
+    },
+    async updateNotificationPreferences(req, res) {
+      res.json(await store.updateNotificationPreferences(req.actor, req.body || {}))
+    },
+    async markNotificationsRead(req, res) {
+      await store.markNotificationsRead(req.actor)
+      res.sendStatus(204)
     },
     async create(req, res) {
       res.status(201).json(await store.create(req.actor, req.body || {}))

@@ -4,6 +4,8 @@ import { CATS } from '../config/categories.js'
 import { dateLabel, reportToday, futureReportDateError } from '../utils/reportDate.js'
 import { AREA, LOKASI_PRESET, inArea } from '../config/locations.js'
 import { IDENTITY_TYPES, REQUESTABLE_ROLES, accountStatus, isAccountActive, isRegistrationProofEnabled } from '../utils/registration.js'
+import { PREFERENCE_EVENTS } from '../config/waTemplates.js'
+import { isDevOutboxEnabled } from './whatsappProvider.js'
 
 const recommendationScore = 40
 export const matchNoticeScore = 60
@@ -14,7 +16,7 @@ const storageLocations = [
   'Meja layanan perpustakaan Fasilkom-TI',
 ]
 
-export function createReportQueries({ accounts, items, notices, directChats = [], duplicateSignals = [], identityDisputes = [] }) {
+export function createReportQueries({ accounts, items, notices, directChats = [], duplicateSignals = [], identityDisputes = [], notificationPrefs = new Map() }) {
   function status(i) {
     if(i.cancelled)return 'Laporan dibatalkan'
     if(i.inactive)return 'Diarsipkan karena tidak aktif'
@@ -94,7 +96,8 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       areas: AREA.map(({id, label}) => ({id, label})),
       identityTypes: IDENTITY_TYPES,
       requestableRoles: REQUESTABLE_ROLES,
-      features: { registrationProof: isRegistrationProofEnabled() },
+      notificationEvents: PREFERENCE_EVENTS,
+      features: { registrationProof: isRegistrationProofEnabled(), devWaOutbox: isDevOutboxEnabled() },
       today,
       futureReportDateError,
     }
@@ -153,6 +156,27 @@ export function createReportQueries({ accounts, items, notices, directChats = []
           return (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.name.localeCompare(b.name)
         })
       : []
+    const myNotices = notices
+      .filter(n => n.id === u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
+      .map(({ matchKey, ...notice }) => ({
+        ...notice,
+        item: notice.item ?? null,
+        eventType: notice.eventType || 'general',
+        internalPath: notice.internalPath || (notice.item ? `/barang/${notice.item}` : '/notifikasi'),
+        read: Boolean(notice.read),
+      }))
+    const unreadNotices = myNotices.filter(n => !n.read).length
+    const myNotificationPrefs = u
+      ? PREFERENCE_EVENTS.map(ev => {
+          const saved = notificationPrefs.get(`${u.id}:${ev.eventType}`)
+          return {
+            ...ev,
+            waEnabled: ev.mandatory ? true : (saved ? saved.waEnabled : true),
+            inAppEnabled: ev.mandatory ? true : (saved ? saved.inAppEnabled : true),
+          }
+        })
+      : []
+
     return {
       catalog,
       matches,
@@ -161,6 +185,8 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       items: itemViews,
       directChats: myDirectChats,
       chatUnread,
+      unreadNotices,
+      notificationPrefs: myNotificationPrefs,
       registrations,
       identityDisputes: isAdmin ? identityDisputes.map(d => ({
         id: d.id,
@@ -176,8 +202,7 @@ export function createReportQueries({ accounts, items, notices, directChats = []
         resolvedBy: d.resolvedBy || null,
       })) : [],
       accounts: isAdmin ? registrations.filter(a => a.role === 'staff' || a.requestedRole === 'staff') : [],
-      notices: notices.filter(n => n.id === u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
-        .map(({ matchKey, ...notice }) => notice),
+      notices: myNotices,
     }
   }
 

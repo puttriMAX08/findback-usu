@@ -29,6 +29,8 @@ import {
   verifyOtpCode,
   verifyPassword,
 } from '../utils/registration.js'
+import { WA_TEMPLATES } from '../config/waTemplates.js'
+import { timestamp } from '../utils/transaction.js'
 
 export const publicUser = ({ id, name, role }) => ({ id, name, role })
 
@@ -47,12 +49,36 @@ export function selfUser(u) {
   }
 }
 
-export function createAccountsService(state) {
+export function createAccountsService(state, outbox = null) {
   const { accounts, sessions } = state
   if (!state.otpChallenges) state.otpChallenges = []
   if (!state.duplicateSignals) state.duplicateSignals = []
   if (!state.loginAttempts) state.loginAttempts = new Map()
   if (!state.identityDisputes) state.identityDisputes = []
+  if (!state.notices) state.notices = []
+
+  const activeAdmins = () => [...accounts.values()].filter(a => a.role === 'admin' && isAccountActive(a))
+  const pushAccountNotice = (recipient, eventType, text, internalPath, waParams) => {
+    if (!recipient) return
+    state.notices.unshift({
+      id: recipient.id,
+      item: null,
+      eventType,
+      internalPath,
+      text,
+      time: timestamp(),
+      read: false,
+    })
+    if (outbox && recipient.whatsapp) {
+      outbox.enqueue({
+        recipientId: recipient.id,
+        whatsapp: recipient.whatsapp,
+        eventType,
+        params: waParams,
+        internalPath,
+      })
+    }
+  }
 
   function user(token) {
     if (!token) return undefined
@@ -103,8 +129,9 @@ export function createAccountsService(state) {
       }
     }
     const code = digits()
+    const otpId = randomUUID()
     state.otpChallenges.push({
-      id: randomUUID(),
+      id: otpId,
       accountId: account.id,
       purpose,
       whatsapp,
@@ -115,6 +142,17 @@ export function createAccountsService(state) {
       sentAt: now,
       clientIp: ip,
     })
+    const purposeLabel = purpose === OTP_PURPOSE_PASSWORD_RESET ? 'pemulihan kata sandi' : purpose === OTP_PURPOSE_WA_CHANGE ? 'ganti nomor WhatsApp' : 'pendaftaran akun'
+    if (outbox) {
+      outbox.enqueue({
+        recipientId: account.id,
+        whatsapp,
+        eventType: 'otp',
+        params: [code, purposeLabel],
+        internalPath: '/masuk',
+        idempotencyKey: `otp:${otpId}`,
+      })
+    }
     void deliverWhatsAppOtp({ whatsapp, code, purpose, onOtpSent: state.onOtpSent })
     return {
       accountId: account.id,
@@ -291,6 +329,9 @@ export function createAccountsService(state) {
     check(account, 'Akun pendaftar tidak ditemukan.', 404)
     account.status = ACCOUNT_STATUS.PENDING_APPROVAL
     account.active = false
+    for (const adm of activeAdmins()) {
+      pushAccountNotice(adm, 'admin_registration_queue', `Pendaftaran baru dari ${account.name} menunggu persetujuan.`, '/admin', [account.name])
+    }
     return {
       status: ACCOUNT_STATUS.PENDING_APPROVAL,
       message: 'OTP terverifikasi. Pendaftaran Anda sedang menunggu persetujuan admin.',
@@ -397,6 +438,9 @@ export function createAccountsService(state) {
     target.status = ACCOUNT_STATUS.PENDING_APPROVAL
     target.active = false
     revokeAllSessions(target.id)
+    for (const adm of activeAdmins()) {
+      pushAccountNotice(adm, 'admin_registration_queue', `${target.name} mengganti nomor WhatsApp dan menunggu persetujuan ulang.`, '/admin', [target.name])
+    }
     return {
       status: ACCOUNT_STATUS.PENDING_APPROVAL,
       message: 'Nomor WhatsApp berhasil diperbarui. Sesi dicabut dan akun menunggu persetujuan ulang admin.',
@@ -425,6 +469,9 @@ export function createAccountsService(state) {
       resolvedAt: null,
     }
     state.identityDisputes.unshift(dispute)
+    for (const adm of activeAdmins()) {
+      pushAccountNotice(adm, 'account_security', `Laporan sengketa identitas (${identityType} ${identityNumber}) dari ${reporterName}.`, '/admin', [`Laporan sengketa identitas dari ${reporterName}`])
+    }
     return {
       id: dispute.id,
       status: dispute.status,
@@ -487,7 +534,35 @@ export function createAccountsService(state) {
     target.reviewedBy = u.id
     target.reviewedAt = Date.now()
     target.proofAttachment = null
+    if (decision === 'approve') {
+      pushAccountNotice(target, 'account_approved', 'Pendaftaran akun Anda telah disetujui admin.', '/profil', [target.name])
+    } else if (decision === 'reject') {
+      pushAccountNotice(target, 'account_rejected', 'Pendaftaran akun Anda ditolak admin. Lihat catatan untuk pengajuan ulang.', '/daftar', [target.name])
+    } else {
+      pushAccountNotice(target, 'account_security', 'Akun Anda ditangguhkan oleh admin dan seluruh sesi telah dicabut.', '/masuk', ['Akun Anda ditangguhkan oleh admin'])
+    }
     return { id: target.id, status: target.status, role: target.role }
+  }
+
+  function updateNotificationPreferences(u, b) {
+    allow(isAccountActive(u))
+    if (!state.notificationPrefs) state.notificationPrefs = new Map()
+    const list = Array.isArray(b.preferences) ? b.preferences : []
+    for (const item of list) {
+      const tpl = WA_TEMPLATES[item?.eventType]
+      if (!tpl) continue
+      const waEnabled = tpl.mandatory ? true : Boolean(item.waEnabled)
+      const inAppEnabled = tpl.mandatory ? true : Boolean(item.inAppEnabled)
+      state.notificationPrefs.set(`${u.id}:${item.eventType}`, { waEnabled, inAppEnabled })
+    }
+    return { ok: true }
+  }
+
+  function markNotificationsRead(u) {
+    allow(isAccountActive(u))
+    for (const n of state.notices) {
+      if (n.id === u.id) n.read = true
+    }
   }
 
   return {
@@ -502,6 +577,8 @@ export function createAccountsService(state) {
     reportIdentityDispute,
     resolveIdentityDispute,
     reviewRegistration,
+    updateNotificationPreferences,
+    markNotificationsRead,
     user,
     logout: token => sessions.delete(token),
     logoutAll: u => { allow(isAccountActive(u)); revokeAllSessions(u.id) },

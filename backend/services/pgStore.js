@@ -36,6 +36,8 @@ import {
   verifyOtpCode,
   verifyPassword,
 } from '../utils/registration.js'
+import { WA_TEMPLATES } from '../config/waTemplates.js'
+import { createPgWaOutbox } from './waOutbox.js'
 
 const APPEAL_WINDOW_MS = 2 * 60_000
 const DAY = 86_400_000
@@ -60,8 +62,9 @@ function createPool(connectionString) {
   })
 }
 
-export function createPgStore({ pool: providedPool, connectionString } = {}) {
+export function createPgStore({ pool: providedPool, connectionString, whatsappProvider } = {}) {
   const pool = providedPool || createPool(connectionString)
+  const outbox = createPgWaOutbox(pool, whatsappProvider)
 
   async function withTransaction(fn) {
     const client = await pool.connect()
@@ -95,6 +98,7 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
       directMessagesRes,
       duplicateSignalsRes,
       identityDisputesRes,
+      prefsRes,
     ] = await Promise.all([
       db.query(`
         SELECT id, name, email, nim, password_hash, role, active, status,
@@ -125,11 +129,12 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
       db.query('SELECT claim_id, pickup_code_ciphertext, attempts, confirmed_at FROM handovers'),
       db.query('SELECT id, report_id, author_id, complaint, resolution FROM complaints ORDER BY id ASC'),
       db.query('SELECT report_id, message, recorded_at FROM report_logs ORDER BY id ASC'),
-      db.query('SELECT id, recipient_id, report_id, matched_lost_id, message, sent_at FROM notifications ORDER BY id DESC'),
+      db.query('SELECT id, recipient_id, report_id, matched_lost_id, message, sent_at, event_type, internal_path, read_at FROM notifications ORDER BY id DESC'),
       db.query('SELECT id, participant_a, participant_b, item_id, last_read_a, last_read_b FROM direct_chats ORDER BY created_at DESC'),
       db.query('SELECT id, chat_id, sender_id, message, attachment_ref, sent_at FROM direct_messages ORDER BY sent_at ASC, id ASC'),
       db.query('SELECT id, matched_account_id, attempted_name, identity_type, identity_number, whatsapp, signal_type, client_ip, created_at FROM registration_duplicate_signals ORDER BY created_at DESC LIMIT 200'),
       db.query('SELECT id, matched_account_id, reporter_name, identity_type, identity_number, contact_whatsapp, description, status, resolution, resolved_by, created_at, resolved_at FROM identity_disputes ORDER BY created_at DESC LIMIT 200'),
+      db.query('SELECT account_id, event_type, wa_enabled, in_app_enabled FROM notification_preferences'),
     ])
 
     const accounts = new Map(
@@ -272,8 +277,11 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     const notices = noticesRes.rows.map(row => ({
       id: row.recipient_id,
       item: row.report_id,
+      eventType: row.event_type || 'general',
+      internalPath: row.internal_path || (row.report_id ? `/barang/${row.report_id}` : '/notifikasi'),
       text: row.message,
       time: formatWib(row.sent_at),
+      read: Boolean(row.read_at),
       matchKey: row.matched_lost_id ? matchKey(row.matched_lost_id, row.report_id) : undefined,
     }))
 
@@ -330,7 +338,14 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
       resolvedAt: row.resolved_at ? new Date(row.resolved_at).getTime() : null,
     }))
 
-    return { accounts, serviceMap, items, notices, directChats, duplicateSignals, identityDisputes }
+    const notificationPrefs = new Map(
+      prefsRes.rows.map(row => [
+        `${row.account_id}:${row.event_type}`,
+        { waEnabled: row.wa_enabled, inAppEnabled: row.in_app_enabled },
+      ]),
+    )
+
+    return { accounts, serviceMap, items, notices, directChats, duplicateSignals, identityDisputes, notificationPrefs }
   }
 
   async function addLog(db, reportId, message) {
@@ -338,30 +353,66 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     await db.query('INSERT INTO report_logs (report_id, message) VALUES ($1, $2)', [reportId, message])
   }
 
-  async function addNotice(db, recipientId, reportId, message, matchedLostId = null) {
+  function inferWaEvent(message, matchedLostId) {
+    if (matchedLostId) return { eventType: 'match_found', extraParams: [] }
+    const t = String(message || '').toLowerCase()
+    if (t.includes('klaim baru')) return { eventType: 'claim_new', extraParams: [] }
+    if (t.includes('klaim disetujui')) return { eventType: 'pickup_ready', extraParams: [] }
+    if (t.includes('klaim ditolak')) return { eventType: 'claim_decision', extraParams: ['Ditolak'] }
+    if (t.includes('pesaing') || t.includes('keberatan') || t.includes('mediasi')) return { eventType: 'claim_dispute', extraParams: [] }
+    if (t.includes('serah terima selesai') || t.includes('telah menerima barang')) return { eventType: 'handover_done', extraParams: [] }
+    if (t.includes('titipan')) return { eventType: 'deposit_reminder', extraParams: [] }
+    if (t.includes('jam') || t.includes('hari') || t.includes('arsip')) return { eventType: 'sla_reminder', extraParams: [message] }
+    return null
+  }
+
+  async function addNotice(db, recipientId, reportId, message, matchedLostId = null, opts = {}) {
     if (!recipientId) return
-    if (recipientId === 'admin') {
-      const admins = await db.query(`SELECT id FROM accounts WHERE role = 'admin' AND status = 'ACTIVE' AND active = true`)
-      for (const row of admins.rows) {
-        await db.query(
-          'INSERT INTO notifications (recipient_id, report_id, message) VALUES ($1, $2, $3)',
-          [row.id, reportId, message],
-        )
-      }
-      return
+    const inferred = opts.eventType ? { eventType: opts.eventType, extraParams: opts.waParams || [] } : inferWaEvent(message, matchedLostId)
+    const eventType = inferred?.eventType || 'general'
+    const internalPath = opts.internalPath || (reportId ? `/barang/${reportId}` : '/notifikasi')
+
+    const recipientRows = recipientId === 'admin'
+      ? (await db.query(`SELECT id, whatsapp FROM accounts WHERE role = 'admin' AND status = 'ACTIVE' AND active = true`)).rows
+      : (await db.query('SELECT id, whatsapp FROM accounts WHERE id = $1', [recipientId])).rows
+
+    let reportName = opts.itemName || ''
+    if (reportId && !reportName && inferred) {
+      const repRes = await db.query('SELECT name FROM reports WHERE id = $1', [reportId])
+      reportName = repRes.rows[0]?.name || `Laporan #${reportId}`
     }
-    if (matchedLostId) {
-      await db.query(
-        `INSERT INTO notifications (recipient_id, report_id, matched_lost_id, message)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (matched_lost_id, report_id) DO NOTHING`,
-        [recipientId, reportId, matchedLostId, message],
-      )
-    } else {
-      await db.query(
-        'INSERT INTO notifications (recipient_id, report_id, message) VALUES ($1, $2, $3)',
-        [recipientId, reportId, message],
-      )
+
+    for (const row of recipientRows) {
+      const pref = await outbox.getPreference(db, row.id, eventType)
+      if (pref.inAppEnabled) {
+        if (matchedLostId) {
+          await db.query(
+            `INSERT INTO notifications (recipient_id, report_id, matched_lost_id, message, event_type, internal_path)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (matched_lost_id, report_id) DO NOTHING`,
+            [row.id, reportId, matchedLostId, message, eventType, internalPath],
+          )
+        } else {
+          await db.query(
+            `INSERT INTO notifications (recipient_id, report_id, message, event_type, internal_path)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [row.id, reportId, message, eventType, internalPath],
+          )
+        }
+      }
+      if (inferred && row.whatsapp) {
+        const params = opts.waParams ? opts.waParams : [reportName, ...inferred.extraParams]
+        // Jalankan di luar transaksi bisnis utama agar kegagalan WA tidak pernah membatalkan transaksi
+        setImmediate(() => {
+          void outbox.enqueue({
+            recipientId: row.id,
+            whatsapp: row.whatsapp,
+            eventType,
+            params,
+            internalPath,
+          })
+        })
+      }
     }
   }
 
@@ -492,12 +543,24 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     )
     const code = digits()
     const codeHmac = hmacOtp({ purpose, whatsapp, code })
+    const otpId = randomUUID()
     const expiresAt = new Date(Date.now() + OTP_TTL_MS)
     await client.query(
       `INSERT INTO otp_challenges (id, account_id, purpose, whatsapp, code_hmac, expires_at, client_ip)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [randomUUID(), accountId, purpose, whatsapp, codeHmac, expiresAt, ip],
+      [otpId, accountId, purpose, whatsapp, codeHmac, expiresAt, ip],
     )
+    const purposeLabel = purpose === OTP_PURPOSE_PASSWORD_RESET ? 'pemulihan kata sandi' : purpose === OTP_PURPOSE_WA_CHANGE ? 'ganti nomor WhatsApp' : 'pendaftaran akun'
+    setImmediate(() => {
+      void outbox.enqueue({
+        recipientId: accountId,
+        whatsapp,
+        eventType: 'otp',
+        params: [code, purposeLabel],
+        internalPath: '/masuk',
+        idempotencyKey: `otp:${otpId}`,
+      })
+    })
     await deliverWhatsAppOtp({ whatsapp, code, purpose })
     return {
       accountId,
@@ -713,10 +776,16 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
         failedError = outcome.error
         return null
       }
-      await client.query(
-        `UPDATE accounts SET status = 'PENDING_APPROVAL', active = false WHERE id = $1`,
+      const accRes = await client.query(
+        `UPDATE accounts SET status = 'PENDING_APPROVAL', active = false WHERE id = $1 RETURNING name`,
         [outcome.challenge.account_id],
       )
+      const applicantName = accRes.rows[0]?.name || 'Pendaftar'
+      await addNotice(client, 'admin', null, `Pendaftaran baru dari ${applicantName} menunggu persetujuan.`, null, {
+        eventType: 'admin_registration_queue',
+        internalPath: '/admin',
+        waParams: [applicantName],
+      })
       return {
         status: ACCOUNT_STATUS.PENDING_APPROVAL,
         message: 'OTP terverifikasi. Pendaftaran Anda sedang menunggu persetujuan admin.',
@@ -893,13 +962,19 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
         failedError = outcome.error
         return null
       }
-      await client.query(
+      const accRes = await client.query(
         `UPDATE accounts
          SET whatsapp = pending_whatsapp, pending_whatsapp = NULL, status = 'PENDING_APPROVAL', active = false
-         WHERE id = $1`,
+         WHERE id = $1 RETURNING name`,
         [row.id],
       )
       await client.query('DELETE FROM sessions WHERE account_id = $1', [row.id])
+      const accName = accRes.rows[0]?.name || 'Pengguna'
+      await addNotice(client, 'admin', null, `${accName} mengganti nomor WhatsApp dan menunggu persetujuan ulang.`, null, {
+        eventType: 'admin_registration_queue',
+        internalPath: '/admin',
+        waParams: [accName],
+      })
       return {
         status: ACCOUNT_STATUS.PENDING_APPROVAL,
         message: 'Nomor WhatsApp berhasil diperbarui. Sesi dicabut dan akun menunggu persetujuan ulang admin.',
@@ -925,6 +1000,11 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
       [id, matched.rows[0]?.id || null, reporterName, identityType, identityNumber, contactWhatsapp, description],
     )
+    await addNotice(pool, 'admin', null, `Laporan sengketa identitas (${identityType} ${identityNumber}) dari ${reporterName}.`, null, {
+      eventType: 'account_security',
+      internalPath: '/admin',
+      waParams: [`Laporan sengketa identitas dari ${reporterName}`],
+    })
     return {
       id,
       status: 'OPEN',
@@ -1006,13 +1086,27 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
         await client.query('DELETE FROM sessions WHERE account_id = $1', [target.id])
       }
 
-      await client.query(
+      const updated = await client.query(
         `UPDATE accounts
          SET status = $2, active = $3, role = $4, review_reason = $5,
              reviewed_by = $6, reviewed_at = now(), proof_attachment = NULL
-         WHERE id = $1`,
+         WHERE id = $1 RETURNING name`,
         [target.id, nextStatus, nextActive, nextRole, reason, u.id],
       )
+      const targetName = updated.rows[0]?.name || 'Pengguna'
+      if (decision === 'approve') {
+        await addNotice(client, target.id, null, 'Pendaftaran akun Anda telah disetujui admin.', null, {
+          eventType: 'account_approved', internalPath: '/profil', waParams: [targetName],
+        })
+      } else if (decision === 'reject') {
+        await addNotice(client, target.id, null, 'Pendaftaran akun Anda ditolak admin. Lihat catatan untuk pengajuan ulang.', null, {
+          eventType: 'account_rejected', internalPath: '/daftar', waParams: [targetName],
+        })
+      } else {
+        await addNotice(client, target.id, null, 'Akun Anda ditangguhkan oleh admin dan seluruh sesi telah dicabut.', null, {
+          eventType: 'account_security', internalPath: '/masuk', waParams: ['Akun Anda ditangguhkan oleh admin'],
+        })
+      }
       return { id: target.id, status: nextStatus, role: nextRole }
     })
   }
@@ -1645,6 +1739,32 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     })
   }
 
+  async function updateNotificationPreferences(u, b) {
+    allow(isAccountActive(u))
+    const list = Array.isArray(b.preferences) ? b.preferences : []
+    await withTransaction(async client => {
+      for (const item of list) {
+        const tpl = WA_TEMPLATES[item?.eventType]
+        if (!tpl) continue
+        const waEnabled = tpl.mandatory ? true : Boolean(item.waEnabled)
+        const inAppEnabled = tpl.mandatory ? true : Boolean(item.inAppEnabled)
+        await client.query(
+          `INSERT INTO notification_preferences (account_id, event_type, wa_enabled, in_app_enabled, updated_at)
+           VALUES ($1, $2, $3, $4, now())
+           ON CONFLICT (account_id, event_type)
+           DO UPDATE SET wa_enabled = EXCLUDED.wa_enabled, in_app_enabled = EXCLUDED.in_app_enabled, updated_at = now()`,
+          [u.id, item.eventType, waEnabled, inAppEnabled],
+        )
+      }
+    })
+    return { ok: true }
+  }
+
+  async function markNotificationsRead(u) {
+    allow(isAccountActive(u))
+    await pool.query('UPDATE notifications SET read_at = now() WHERE recipient_id = $1 AND read_at IS NULL', [u.id])
+  }
+
   return {
     user,
     auth,
@@ -1657,6 +1777,12 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     verifyWhatsappChange,
     reportIdentityDispute,
     resolveIdentityDispute,
+    updateNotificationPreferences,
+    markNotificationsRead,
+    devOutboxList: async () => ({ provider: outbox.provider.name, entries: await outbox.list() }),
+    devOutboxProcess: async () => ({ processed: await outbox.processDue(), entries: await outbox.list() }),
+    devOutboxDeliver: async id => ({ entry: await outbox.markDelivered(id) }),
+    devOutboxRetry: async id => ({ entry: await outbox.retryEntry(id) }),
     logout,
     logoutAll,
     reviewRegistration,

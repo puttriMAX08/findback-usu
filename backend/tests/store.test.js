@@ -758,3 +758,105 @@ test('M1B: migrasi hash bcrypt, sesi kedaluwarsa, penguncian login, lupa sandi, 
   now += 24 * 3_600_000 + 1
   assert.equal(db.user(fresh.token), undefined)
 })
+
+test('M2: WhatsAppProvider, outbox idempoten & retry eksponensial, konten aman, preferensi, notif akun in-app, dan guard /dev/wa-outbox', async (t) => {
+  let now = 8_000_000
+  t.mock.method(Date, 'now', () => now)
+  const state = createTestState()
+  state.accounts.get('ari').whatsapp = '6281111111111'
+  state.accounts.get('nia').whatsapp = '6282222222222'
+  state.accounts.get('admin').whatsapp = '6283333333333'
+
+  let failProvider = true
+  const customProvider = {
+    name: 'mock',
+    async sendTemplate() {
+      if (failProvider) throw new Error('Provider sementara down')
+      return { ok: true, provider: 'mock', messageId: 'msg-ok', status: 'sent' }
+    },
+  }
+  const db = createStore(state, { whatsappProvider: customProvider })
+  const ari = db.user(db.auth('login', credentials('ari')).token)
+  const nia = db.user(db.auth('login', credentials('nia')).token)
+  const admin = db.user(db.auth('login', credentials('admin')).token)
+
+  // 1. Kegagalan WA TIDAK membatalkan transaksi bisnis (laporan KTM tetap dibuat + outbox queued dengan retry eksponensial)
+  const ktm = db.create(ari, {
+    type: 'temuan', name: 'Kartu Tanda Mahasiswa', cat: 'Kartu', color: 'Putih',
+    loc: 'Lab 1', date: '2026-11-28', desc: 'Ditemukan di meja', secret: 'RAHASIA-TIDAK-BOLEH-BOCOR',
+  })
+  assert.ok(ktm.id)
+  await new Promise(r => setImmediate(r))
+  const outbox1 = db.devOutboxList().entries
+  const ktmEntry = outbox1.find(e => e.eventType === 'ktm_hint')
+  assert.ok(ktmEntry)
+  assert.equal(ktmEntry.status, 'queued')
+  assert.equal(ktmEntry.attempts, 1)
+  assert.equal(ktmEntry.templateCategory, 'utility')
+  assert.equal(ktmEntry.renderedBody.includes('RAHASIA-TIDAK-BOLEH-BOCOR'), false)
+  assert.ok(ktmEntry.internalPath.startsWith('/barang/'))
+
+  // Retry berhasil setelah backoff 30 detik berlalu -> status sent -> delivered
+  failProvider = false
+  now += 31_000
+  await db.devOutboxProcess()
+  const afterRetry = db.devOutboxList().entries.find(e => e.id === ktmEntry.id)
+  assert.equal(afterRetry.status, 'sent')
+  db.devOutboxDeliver(ktmEntry.id)
+  assert.equal(db.devOutboxList().entries.find(e => e.id === ktmEntry.id).status, 'delivered')
+
+  // 2. Preferensi: event opsional bisa dimatikan, tapi event wajib (otp / account_security) tetap terkunci true
+  db.updateNotificationPreferences(ari, {
+    preferences: [
+      { eventType: 'claim_new', waEnabled: false, inAppEnabled: true },
+      { eventType: 'otp', waEnabled: false, inAppEnabled: false },
+      { eventType: 'account_security', waEnabled: false, inAppEnabled: false },
+    ],
+  })
+  const prefs = db.snapshot(ari).notificationPrefs
+  assert.equal(prefs.find(p => p.eventType === 'claim_new').waEnabled, false)
+  assert.equal(prefs.find(p => p.eventType === 'otp').waEnabled, true)
+  assert.equal(prefs.find(p => p.eventType === 'account_security').waEnabled, true)
+
+  // Klaim baru oleh Nia tidak kirim WA ke Ari karena claim_new WA dimatikan, tapi in-app tetap masuk
+  const countBefore = db.devOutboxList().entries.length
+  db.act(nia, 3, 'claim', { evidence: 'BUKTI-PRIVAT-NIA' })
+  await new Promise(r => setImmediate(r))
+  assert.equal(db.devOutboxList().entries.length, countBefore)
+  assert.ok(db.snapshot(ari).unreadNotices >= 1)
+  db.markNotificationsRead(ari)
+  assert.equal(db.snapshot(ari).unreadNotices, 0)
+
+  // 3. Peristiwa akun tanpa laporan (antrean pendaftaran -> in-app & WA ke admin) + OTP kategori authentication
+  let lastOtp = null
+  state.onOtpSent = p => { lastOtp = p }
+  const reg = db.auth('register', {
+    name: 'Dina', identityType: 'NIM', identityNumber: '241401888', whatsapp: '08177776666',
+    email: 'dina@usu.ac.id', requestedRole: 'user', password: 'Password123',
+    privacyConsent: true, waOptIn: true, honestyPledge: true,
+  }, { ip: '7.7.7.7' })
+  await new Promise(r => setImmediate(r))
+  assert.ok(db.devOutboxList().entries.some(e => e.eventType === 'otp' && e.templateCategory === 'authentication'))
+  db.verifyOtp({ whatsapp: '628177776666', code: lastOtp.code })
+  const adminSnap = db.snapshot(admin)
+  assert.ok(adminSnap.notices.some(n => n.item === null && n.eventType === 'admin_registration_queue' && n.internalPath === '/admin'))
+  assert.ok(adminSnap.unreadNotices >= 1)
+
+  // 4. Guard /dev/wa-outbox: 200 saat dev aktif, 404 saat dinonaktifkan
+  const socketPath = process.platform === 'win32' ? '\\\\.\\pipe\\findback-m2-' + randomUUID() : join(tmpdir(), 'findback-m2-' + randomUUID() + '.sock')
+  const server = createApi(db).listen(socketPath)
+  try {
+    await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject) })
+    const getStatus = () => new Promise((resolve, reject) => {
+      const req = http.request({ socketPath, path: '/dev/wa-outbox', method: 'GET' }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)) })
+      req.on('error', reject); req.end()
+    })
+    process.env.ENABLE_WA_OUTBOX_DEV = 'true'
+    assert.equal(await getStatus(), 200)
+    process.env.ENABLE_WA_OUTBOX_DEV = 'false'
+    assert.equal(await getStatus(), 404)
+  } finally {
+    delete process.env.ENABLE_WA_OUTBOX_DEV
+    await new Promise(resolve => server.close(resolve))
+  }
+})

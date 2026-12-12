@@ -12,6 +12,7 @@ import { Claim, Chat } from './pages/Claim'
 import ChatCenter from './pages/ChatCenter'
 import Handover from './pages/Handover'
 import { Staff, Admin } from './pages/Dashboard'
+import DevWaOutbox from './pages/DevWaOutbox'
 
 export default function App() {
   const location=useLocation()
@@ -38,6 +39,7 @@ export default function App() {
           <Route path="/serah-terima/:id" element={<Handover {...p} />} />
           <Route path="/petugas" element={<Staff {...p} />} />
           <Route path="/admin" element={<Admin {...p} />} />
+          <Route path="/dev/wa-outbox" element={<DevWaOutbox {...p} />} />
         </Routes> : <p>Menghubungkan ke layanan FindBack…</p>}
       </main>
       <Footer/>
