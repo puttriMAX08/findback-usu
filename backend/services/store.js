@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { createMemoryState } from '../config/memory.js'
 import { reportFields, image } from '../schema/report.js'
 import { allow, check, field } from '../utils/validation.js'
 import { digits, timestamp } from '../utils/transaction.js'
@@ -10,7 +9,7 @@ import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries
 const APPEAL_WINDOW_MS = 2 * 60_000 // Durasi singkat khusus simulasi kelas.
 const limitedFields = ['loc', 'desc']
 
-export function createStore(state = createMemoryState()) {
+export function createStore(state = { accounts: new Map(), sessions: new Map(), notices: [], notifiedMatches: new Set(), submissions: new Map(), items: [], sequence: 0 }) {
   const { accounts, items, notices, notifiedMatches, submissions, directChats = [] } = state
   const { editMode, matchesFor, snapshot, search } = createReportQueries(state)
   const notify = (id,item,text,matchKey) => { if(id) notices.unshift({id,item:item.id,text,time:timestamp(),matchKey}) }
