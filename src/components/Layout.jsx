@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Menu, ArrowUpRight, BookOpen, X, Landmark, PackageSearch, LogIn, Bell, MessageSquare, User, LogOut, Wallet, Key, CreditCard, Smartphone, Umbrella, Package, GlassWater, Laptop, Shirt, Moon, Sun } from 'lucide-react'
+import { Menu, ArrowUpRight, BookOpen, X, Landmark, PackageSearch, LogIn, Bell, User, LogOut, Wallet, Key, CreditCard, Smartphone, Umbrella, Package, GlassWater, Laptop, Shirt, Moon, Sun } from 'lucide-react'
 
 const icons = { Dompet: Wallet, Kunci: Key, Kartu: CreditCard, Elektronik: Smartphone, Payung: Umbrella, 'Botol Minum': GlassWater, 'Laptop & Aksesori': Laptop, 'Jaket & Almamater': Shirt, Lainnya: Package }
 export const CatIcon = ({ cat, size = 32 }) => { const Icon = icons[cat] || Package; return <Icon size={size} /> }
 export const roles = { user: 'Mahasiswa', staff: 'Petugas', admin: 'Admin' }
 
-export function Navbar({ role, user, logout, notices = [], matches = [], chatUnread = 0 }) {
+export function Navbar({ role, user, logout, notices = [], matches = [] }) {
   const nav = useNavigate()
   const [open,setOpen] = useState(false)
   const [dark,setDark] = useState(()=>localStorage.getItem('findback-theme')==='dark')
@@ -26,12 +26,9 @@ export function Navbar({ role, user, logout, notices = [], matches = [], chatUnr
         {(role === 'user' || role === 'staff') && <>
           <NavLink to="/lapor/hilang">Lapor Hilang</NavLink>
           <NavLink to="/lapor/temuan">Lapor Temuan</NavLink>
-        </>}
-        {role && <>
-          <NavLink to="/chat"><MessageSquare size={16} />Chat{chatUnread > 0 && <span className="nav-badge chat-badge" aria-label={chatUnread + ' pesan baru'}>{chatUnread}</span>}</NavLink>
           <NavLink to="/notifikasi"><Bell size={16} />Notifikasi{alertCount > 0 && <span className="nav-badge" aria-label={alertCount + ' pemberitahuan'}>{alertCount}</span>}</NavLink>
+          <NavLink to="/profil"><User size={16} />Profil</NavLink>
         </>}
-        {(role === 'user' || role === 'staff') && <NavLink to="/profil"><User size={16} />Profil</NavLink>}
         {role === 'staff' && <NavLink to="/petugas">Dasbor Petugas</NavLink>}
         {role === 'admin' && <NavLink to="/admin">Dasbor Admin</NavLink>}
       </nav>

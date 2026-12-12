@@ -3,10 +3,10 @@ import { fileURLToPath } from 'node:url'
 import { loadActor, requireActor } from './middleware/session.js'
 import { handleError, notFound } from './middleware/errors.js'
 import { createPublicRoutes, createPrivateRoutes } from './routes/api.js'
-import { createPgStore } from './services/pgStore.js'
+import { createStore } from './services/store.js'
 import { chatImageSizeError } from './schema/chatImageFormat.js'
 
-export function createApi(store = createPgStore()) {
+export function createApi(store = createStore()) {
   const api = express()
   api.disable('x-powered-by')
   api.use((req, res, next) => {

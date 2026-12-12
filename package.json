@@ -8,19 +8,17 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node backend/index.js",
-    "test": "node --test backend/tests/store.test.js",
-    "db:migrate": "node backend/schema/migrate.js",
-    "db:seed": "node backend/schema/migrate.js --seed"
+    "test": "node --test backend/tests/store.test.js"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^6.28.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
-    "vite": "^8.4.2"
+    "vite": "^5.4.11"
   },
   "workspaces": [
     "backend"

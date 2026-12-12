@@ -1,7 +1,6 @@
 import PhotoInput from '../components/PhotoInput'
-import { ItemArt } from '../components/ItemCard'
 import ClaimConversation from '../components/ClaimConversation'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Link,useNavigate,useParams,useSearchParams } from 'react-router-dom'
 
 export function Claim({items,act}) {
@@ -11,34 +10,20 @@ export function Claim({items,act}) {
   return <form className="box narrow" onSubmit={async e=>{
     e.preventDefault();const evidence=new FormData(e.currentTarget).get('evidence')
     if(await act(id,'claim',{evidence,attachment}))nav('/barang/'+id)
-  }}><h1>Ajukan klaim</h1>
-    <ItemArt item={item}/>
-    <p><b>{item.name}</b> · {item.loc}</p>
+  }}><h1>Ajukan klaim</h1><p>{item.name} · {item.loc}</p>
     <label>Bukti kepemilikan<textarea name="evidence" rows="5" maxLength={1000} required placeholder="Jelaskan isi, tanda khusus, atau detail yang hanya diketahui pemilik."/></label>
-    <PhotoInput label="Foto bukti (privat, opsional)" preview={attachment} onChange={setAttachment}/><p className="note">Jika beberapa orang mengajukan klaim, admin akan membandingkan bukti masing-masing.</p><button className="btn">Kirim klaim</button></form>
+    <PhotoInput label="Foto bukti (privat, opsional)" onChange={setAttachment}/><p className="note">Jika beberapa orang mengajukan klaim, admin akan membandingkan bukti masing-masing.</p><button className="btn">Kirim klaim</button></form>
 }
 
 export function Chat({items,act,sendClaimMessage}) {
   const {id}=useParams(),[query]=useSearchParams(),item=items.find(i=>i.id==id)
   const claim=item?.claims.find(c=>c.id===query.get('klaim'))
   const [reason,setReason]=useState('')
-  const markedRef=useRef('')
-  useEffect(()=>{
-    if(!claim || !claim.unread)return
-    const key=`${claim.id}:${claim.messages.length}`
-    if(markedRef.current===key)return
-    markedRef.current=key
-    act(id,'read-chat',{claim:claim.id})
-  },[id,claim,act])
   if(!claim)return <p>Klaim tidak tersedia untuk akun ini. <Link to={'/barang/'+id}>Kembali ke barang</Link></p>
   const closed=item.status==='Dikembalikan'
   async function decide(action){if(await act(id,action,{claim:claim.id,reason,version:claim.version}))setReason('')}
   return <div className="box narrow case-file"><small className="eyebrow">{claim.state}</small><h1>Verifikasi klaim</h1><Link to={'/barang/'+id}>{item.name}</Link>
-    <div className="photo-compare">
-      <div className="photo-card"><small className="eyebrow">Foto barang</small>{item.photo ? <img className="evidence-photo" src={item.photo} alt={'Foto barang ' + item.name}/> : <ItemArt item={item}/>}</div>
-      <div className="photo-card"><small className="eyebrow">Foto bukti pengaju</small>{claim.attachment ? <img className="evidence-photo" src={claim.attachment} alt="Foto bukti kepemilikan"/> : <p className="meta">Pengaju tidak melampirkan foto bukti.</p>}</div>
-    </div>
-    <h2>Bukti pengaju</h2><p>{claim.evidence}</p>{item.secret && <p className="note">Catatan rahasia penemu · {item.secret}</p>}
+    <h2>Bukti pengaju</h2><p>{claim.evidence}</p>{claim.attachment && <img className="evidence-photo" src={claim.attachment} alt="Foto bukti kepemilikan"/>}{item.secret && <p className="note">Catatan rahasia penemu · {item.secret}</p>}
     {claim.reason && <p><b>Alasan keputusan terakhir</b><br/>{claim.reason}</p>}
     {claim.appeal && <p><b>Keberatan pengaju</b><br/>{claim.appeal}</p>}
     <ClaimConversation key={claim.id} item={item} claim={claim} closed={closed} send={sendClaimMessage}/>

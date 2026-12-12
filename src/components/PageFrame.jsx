@@ -2,7 +2,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { ChevronRight, Landmark } from 'lucide-react'
 import { roles } from './Layout'
 
-const pages = {barang:'Detail barang',masuk:'Masuk',daftar:'Pendaftaran',profil:'Profil',chat:'Chat laporan',notifikasi:'Notifikasi',lapor:'Buat laporan',laporan:'Edit laporan',klaim:'Klaim barang','serah-terima':'Serah terima',petugas:'Dasbor petugas',admin:'Dasbor admin'}
+const pages = {barang:'Detail barang',masuk:'Masuk',daftar:'Pendaftaran',profil:'Profil',notifikasi:'Notifikasi',lapor:'Buat laporan',laporan:'Edit laporan',klaim:'Klaim barang','serah-terima':'Serah terima',petugas:'Dasbor petugas',admin:'Dasbor admin'}
 export function Breadcrumb({role}) {
   const {pathname} = useLocation()
   if(pathname==='/') return null

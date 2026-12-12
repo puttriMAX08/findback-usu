@@ -18,7 +18,5 @@ export function createPrivateRoutes(store) {
   routes.get('/items/:id/claims/:claim/messages/:message/image', controller.messageImage)
   routes.post('/items/:id/:action', controller.act)
   routes.post('/staff/:id/activate', controller.activate)
-  routes.post('/chats/:peerId/messages', controller.sendDirectMessage)
-  routes.post('/chats/:peerId/read', controller.readDirectChat)
   return routes
 }
