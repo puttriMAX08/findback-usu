@@ -21,9 +21,14 @@ function createPool(connectionString) {
   readServerConfig()
   const url = connectionString || process.env.DATABASE_URL
   if (!url) {
-    throw new Error('DATABASE_URL belum diatur. Isi DATABASE_URL di backend/.env untuk terhubung ke Neon.')
+    throw new Error('DATABASE_URL belum diatur. Isi DATABASE_URL di backend/.env atau Environment Variables Vercel.')
   }
-  return new pg.Pool({ connectionString: url })
+  return new pg.Pool({
+    connectionString: url,
+    max: process.env.VERCEL ? 5 : 10,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 10_000,
+  })
 }
 
 export function createPgStore({ pool: providedPool, connectionString } = {}) {
