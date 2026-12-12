@@ -8,6 +8,24 @@ import { digits } from '../utils/transaction.js'
 import { publicUser } from './accounts.js'
 import { services, personal, inArchive, hasTransaction, matching, canReadClaimChat } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
+import {
+  ACCOUNT_STATUS,
+  MAX_RESUBMITS,
+  OTP_HOURLY_LIMIT,
+  OTP_MAX_ATTEMPTS,
+  OTP_PURPOSE_REGISTRATION,
+  OTP_RESEND_COOLDOWN_MS,
+  OTP_TTL_MS,
+  accountStatus,
+  deliverWhatsAppOtp,
+  hmacOtp,
+  isAccountActive,
+  normalizeWhatsApp,
+  parseRegistrationInput,
+  statusBlockedMessage,
+  tryNormalizeWhatsApp,
+  verifyOtpCode,
+} from '../utils/registration.js'
 
 const APPEAL_WINDOW_MS = 2 * 60_000
 const DAY = 86_400_000
@@ -65,8 +83,14 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
       noticesRes,
       directChatsRes,
       directMessagesRes,
+      duplicateSignalsRes,
     ] = await Promise.all([
-      db.query('SELECT id, name, email, nim, password_hash, role, active FROM accounts'),
+      db.query(`
+        SELECT id, name, email, nim, password_hash, role, active, status,
+               identity_type, identity_number, whatsapp, requested_role,
+               review_reason, reviewed_by, reviewed_at, resubmit_count, proof_attachment
+        FROM accounts
+      `),
       db.query('SELECT account_id, name, storage_location FROM campus_services'),
       db.query(`
         SELECT id, author_id, custodian_id, linked_lost_id, type, name, category, color, location,
@@ -92,6 +116,7 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
       db.query('SELECT id, recipient_id, report_id, matched_lost_id, message, sent_at FROM notifications ORDER BY id DESC'),
       db.query('SELECT id, participant_a, participant_b, item_id, last_read_a, last_read_b FROM direct_chats ORDER BY created_at DESC'),
       db.query('SELECT id, chat_id, sender_id, message, attachment_ref, sent_at FROM direct_messages ORDER BY sent_at ASC, id ASC'),
+      db.query('SELECT id, matched_account_id, attempted_name, identity_type, identity_number, whatsapp, signal_type, client_ip, created_at FROM registration_duplicate_signals ORDER BY created_at DESC LIMIT 200'),
     ])
 
     const accounts = new Map(
@@ -104,6 +129,16 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
           nim: row.nim,
           role: row.role,
           active: row.active,
+          status: row.status || (row.active ? ACCOUNT_STATUS.ACTIVE : ACCOUNT_STATUS.PENDING_APPROVAL),
+          identityType: row.identity_type || (row.nim ? 'NIM' : null),
+          identityNumber: row.identity_number || row.nim || null,
+          whatsapp: row.whatsapp || null,
+          requestedRole: row.requested_role || row.role,
+          reviewReason: row.review_reason || '',
+          reviewedBy: row.reviewed_by || null,
+          reviewedAt: row.reviewed_at ? new Date(row.reviewed_at).getTime() : null,
+          resubmitCount: row.resubmit_count || 0,
+          proofAttachment: row.proof_attachment || null,
           hash: row.password_hash,
         },
       ]),
@@ -251,7 +286,19 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
       messages: messagesByChat.get(row.id) || [],
     }))
 
-    return { accounts, serviceMap, items, notices, directChats }
+    const duplicateSignals = duplicateSignalsRes.rows.map(row => ({
+      id: row.id,
+      matchedAccountId: row.matched_account_id,
+      attemptedName: row.attempted_name,
+      identityType: row.identity_type,
+      identityNumber: row.identity_number,
+      whatsapp: row.whatsapp,
+      signalType: row.signal_type,
+      clientIp: row.client_ip,
+      createdAt: new Date(row.created_at).getTime(),
+    }))
+
+    return { accounts, serviceMap, items, notices, directChats, duplicateSignals }
   }
 
   async function addLog(db, reportId, message) {
@@ -261,6 +308,16 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
 
   async function addNotice(db, recipientId, reportId, message, matchedLostId = null) {
     if (!recipientId) return
+    if (recipientId === 'admin') {
+      const admins = await db.query(`SELECT id FROM accounts WHERE role = 'admin' AND status = 'ACTIVE' AND active = true`)
+      for (const row of admins.rows) {
+        await db.query(
+          'INSERT INTO notifications (recipient_id, report_id, message) VALUES ($1, $2, $3)',
+          [row.id, reportId, message],
+        )
+      }
+      return
+    }
     if (matchedLostId) {
       await db.query(
         `INSERT INTO notifications (recipient_id, report_id, matched_lost_id, message)
@@ -334,7 +391,7 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
   async function user(token) {
     if (!token) return undefined
     const res = await pool.query(
-      `SELECT a.id, a.name, a.email, a.nim, a.role, a.active
+      `SELECT a.id, a.name, a.email, a.nim, a.role, a.active, a.status
        FROM sessions s
        JOIN accounts a ON a.id = s.account_id
        WHERE s.token_digest = $1 AND (s.expires_at IS NULL OR s.expires_at > now())`,
@@ -344,45 +401,230 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
   }
 
   async function createSession(db, account) {
-    check(account?.active, 'Akun petugas menunggu persetujuan admin.', 403)
+    const status = accountStatus(account)
+    check(status === ACCOUNT_STATUS.ACTIVE, statusBlockedMessage(status), 403)
     const token = randomUUID()
     await db.query('INSERT INTO sessions (token_digest, account_id) VALUES ($1, $2)', [sha256(token), account.id])
     return { token, user: publicUser(account) }
   }
 
-  async function auth(action, b) {
-    if (action === 'register') {
-      const name = field(b.name, 'nama', 80)
-      const email = field(b.email, 'email', 120).toLowerCase()
-      const nim = field(b.nim, 'NIM', 32)
-      const password = field(b.password, 'kata sandi', 128)
-      check(password.length >= 8 && /^\S+@\S+\.\S+$/.test(email) && /^\d+$/.test(nim), 'Email, NIM, atau kata sandi tidak valid.', 400)
+  async function assertOtpRateLimits(client, whatsapp, ip) {
+    const numRes = await client.query(
+      `SELECT sent_at FROM otp_challenges
+       WHERE whatsapp = $1 AND sent_at > now() - interval '1 hour'
+       ORDER BY sent_at DESC`,
+      [whatsapp],
+    )
+    if (numRes.rowCount > 0) {
+      const elapsedMs = Date.now() - new Date(numRes.rows[0].sent_at).getTime()
+      if (elapsedMs < OTP_RESEND_COOLDOWN_MS) {
+        const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsedMs) / 1000)
+        check(false, `Tunggu ${waitSec} detik sebelum mengirim ulang OTP.`, 429)
+      }
+    }
+    check(numRes.rowCount < OTP_HOURLY_LIMIT, 'Batas kirim OTP per jam untuk nomor ini tercapai (maksimal 3 kali/jam).', 429)
 
-      return withTransaction(async client => {
-        const dup = await client.query('SELECT 1 FROM accounts WHERE email = $1 OR nim = $2 LIMIT 1', [email, nim])
-        check(dup.rowCount === 0, 'Email atau NIM sudah digunakan.')
-        const id = randomUUID()
-        const hash = scryptSync(password, id, 32)
-        await client.query(
-          `INSERT INTO accounts (id, name, email, nim, password_hash, role, active)
-           VALUES ($1, $2, $3, $4, $5, 'user', true)`,
-          [id, name, email, nim, hash],
+    const ipRes = await client.query(
+      `SELECT count(*)::int AS total FROM otp_challenges
+       WHERE client_ip = $1 AND sent_at > now() - interval '1 hour'`,
+      [ip],
+    )
+    check(ipRes.rows[0].total < OTP_HOURLY_LIMIT, 'Batas kirim OTP per jam dari perangkat/IP ini tercapai (maksimal 3 kali/jam).', 429)
+  }
+
+  async function issueOtp(client, accountId, whatsapp, ip) {
+    await assertOtpRateLimits(client, whatsapp, ip)
+    await client.query(
+      `UPDATE otp_challenges SET consumed_at = now()
+       WHERE account_id = $1 AND purpose = $2 AND consumed_at IS NULL`,
+      [accountId, OTP_PURPOSE_REGISTRATION],
+    )
+    const code = digits()
+    const codeHmac = hmacOtp({ purpose: OTP_PURPOSE_REGISTRATION, whatsapp, code })
+    const expiresAt = new Date(Date.now() + OTP_TTL_MS)
+    await client.query(
+      `INSERT INTO otp_challenges (id, account_id, purpose, whatsapp, code_hmac, expires_at, client_ip)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [randomUUID(), accountId, OTP_PURPOSE_REGISTRATION, whatsapp, codeHmac, expiresAt, ip],
+    )
+    await deliverWhatsAppOtp({ whatsapp, code, purpose: OTP_PURPOSE_REGISTRATION })
+    return {
+      status: ACCOUNT_STATUS.PENDING_OTP,
+      accountId,
+      whatsapp,
+      expiresInSeconds: OTP_TTL_MS / 1000,
+      cooldownSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
+    }
+  }
+
+  async function auth(action, b, ctx = {}) {
+    const ip = ctx.ip || '127.0.0.1'
+    if (action === 'register') {
+      const input = parseRegistrationInput(b)
+      let duplicateError = null
+
+      const result = await withTransaction(async client => {
+        const dupRes = await client.query(
+          `SELECT id, status, identity_number, nim, whatsapp, email, resubmit_count
+           FROM accounts
+           WHERE identity_number = $1 OR nim = $1 OR whatsapp = $2 OR email = $3`,
+          [input.identityNumber, input.whatsapp, input.email],
         )
-        return createSession(client, { id, name, email, nim, role: 'user', active: true })
+
+        const byIdentity = dupRes.rows.find(r => (r.identity_number || r.nim) === input.identityNumber)
+        const byWhatsapp = dupRes.rows.find(r => r.whatsapp === input.whatsapp)
+        const byEmail = dupRes.rows.find(r => r.email === input.email)
+
+        const rejectedMatch = byIdentity && byIdentity.status === ACCOUNT_STATUS.REJECTED &&
+          (!byWhatsapp || byWhatsapp.id === byIdentity.id) &&
+          (!byEmail || byEmail.id === byIdentity.id) &&
+          byIdentity.whatsapp === input.whatsapp
+            ? byIdentity
+            : null
+
+        if (rejectedMatch) {
+          const count = rejectedMatch.resubmit_count || 0
+          check(count < MAX_RESUBMITS, `Batas pengajuan ulang (${MAX_RESUBMITS} kali) telah tercapai. Hubungi admin kampus.`, 403)
+          const hash = scryptSync(input.password, rejectedMatch.id, 32)
+          await client.query(
+            `UPDATE accounts
+             SET name = $2, email = $3, nim = $4, identity_type = $5, identity_number = $6,
+                 whatsapp = $7, requested_role = $8, role = $8, password_hash = $9,
+                 status = 'PENDING_OTP', active = false, review_reason = NULL,
+                 reviewed_by = NULL, reviewed_at = NULL, resubmit_count = resubmit_count + 1,
+                 privacy_consent_at = now(), wa_opt_in_at = now(), honesty_pledge_at = now(),
+                 proof_attachment = $10
+             WHERE id = $1`,
+            [
+              rejectedMatch.id, input.name, input.email, input.nim, input.identityType,
+              input.identityNumber, input.whatsapp, input.requestedRole, hash, input.proofAttachment,
+            ],
+          )
+          return issueOtp(client, rejectedMatch.id, input.whatsapp, ip)
+        }
+
+        if (dupRes.rowCount > 0) {
+          const matched = byIdentity || byWhatsapp || byEmail || dupRes.rows[0]
+          const signalType = [
+            byIdentity ? 'identity' : null,
+            byWhatsapp ? 'whatsapp' : null,
+            byEmail ? 'email' : null,
+          ].filter(Boolean).join('+')
+          await client.query(
+            `INSERT INTO registration_duplicate_signals
+               (matched_account_id, attempted_name, identity_type, identity_number, whatsapp, signal_type, client_ip)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [matched.id, input.name, input.identityType, input.identityNumber, input.whatsapp, signalType, ip],
+          )
+          duplicateError = Object.assign(
+            new Error('Nomor identitas, WhatsApp, atau email sudah terdaftar. Percobaan ini dicatat untuk tinjauan admin.'),
+            { status: 409 },
+          )
+          return null
+        }
+
+        const id = randomUUID()
+        const hash = scryptSync(input.password, id, 32)
+        await client.query(
+          `INSERT INTO accounts (
+             id, name, email, nim, identity_type, identity_number, whatsapp,
+             requested_role, role, password_hash, status, active,
+             privacy_consent_at, wa_opt_in_at, honesty_pledge_at, proof_attachment
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,'PENDING_OTP',false,now(),now(),now(),$10)`,
+          [
+            id, input.name, input.email, input.nim, input.identityType, input.identityNumber,
+            input.whatsapp, input.requestedRole, hash, input.proofAttachment,
+          ],
+        )
+        return issueOtp(client, id, input.whatsapp, ip)
       })
+
+      if (duplicateError) throw duplicateError
+      return result
     }
 
-    const login = field(b.login, 'NIM atau email', 120).toLowerCase()
+    const login = field(b.login, 'identitas, WhatsApp, atau email', 120)
+    const loginLower = login.toLowerCase()
+    const normalizedWa = tryNormalizeWhatsApp(login)
     const password = field(b.password, 'kata sandi', 128)
     const res = await pool.query(
-      'SELECT id, name, email, nim, password_hash, role, active FROM accounts WHERE email = $1 OR nim = $1 LIMIT 1',
-      [login],
+      `SELECT id, name, email, nim, password_hash, role, active, status
+       FROM accounts
+       WHERE email = $1 OR nim = $2 OR lower(identity_number) = $1 OR ($3::text IS NOT NULL AND whatsapp = $3)
+       LIMIT 1`,
+      [loginLower, login, normalizedWa],
     )
     const account = res.rows[0]
     const expected = account?.password_hash ? Buffer.from(account.password_hash) : null
     const actual = account ? scryptSync(password, account.id, 32) : null
-    check(expected && actual && expected.length === actual.length && timingSafeEqual(expected, actual), 'NIM/email atau kata sandi salah.', 401)
+    check(expected && actual && expected.length === actual.length && timingSafeEqual(expected, actual), 'Identitas/email/WA atau kata sandi salah.', 401)
     return createSession(pool, account)
+  }
+
+  async function verifyOtp(b) {
+    const whatsapp = normalizeWhatsApp(b.whatsapp)
+    const purpose = b.purpose || OTP_PURPOSE_REGISTRATION
+    check(purpose === OTP_PURPOSE_REGISTRATION, 'Tujuan OTP tidak valid.', 400)
+    const code = field(b.code, 'kode OTP', 12)
+    let failedError = null
+
+    const result = await withTransaction(async client => {
+      const res = await client.query(
+        `SELECT id, account_id, code_hmac, attempts, expires_at
+         FROM otp_challenges
+         WHERE whatsapp = $1 AND purpose = $2 AND consumed_at IS NULL
+         ORDER BY sent_at DESC
+         LIMIT 1
+         FOR UPDATE`,
+        [whatsapp, purpose],
+      )
+      const challenge = res.rows[0]
+      check(challenge, 'Kode OTP tidak ditemukan atau sudah digunakan. Kirim ulang OTP.', 400)
+      check(Date.now() <= new Date(challenge.expires_at).getTime(), 'Kode OTP sudah kedaluwarsa (lebih dari 5 menit). Kirim ulang OTP.', 400)
+      check(challenge.attempts < OTP_MAX_ATTEMPTS, 'Terlalu banyak percobaan salah (maksimal 5 kali). Kirim ulang OTP baru.', 429)
+
+      const nextAttempts = challenge.attempts + 1
+      await client.query('UPDATE otp_challenges SET attempts = $2 WHERE id = $1', [challenge.id, nextAttempts])
+
+      const valid = verifyOtpCode({ expectedHmac: challenge.code_hmac, purpose, whatsapp, code })
+      if (!valid) {
+        const remaining = OTP_MAX_ATTEMPTS - nextAttempts
+        failedError = Object.assign(
+          new Error(remaining > 0 ? `Kode OTP salah. Sisa percobaan: ${remaining}.` : 'Kode OTP terkunci setelah 5 kali salah. Kirim ulang OTP baru.'),
+          { status: 400 },
+        )
+        return null
+      }
+
+      await client.query('UPDATE otp_challenges SET consumed_at = now() WHERE id = $1', [challenge.id])
+      await client.query(
+        `UPDATE accounts SET status = 'PENDING_APPROVAL', active = false WHERE id = $1`,
+        [challenge.account_id],
+      )
+      return {
+        status: ACCOUNT_STATUS.PENDING_APPROVAL,
+        message: 'OTP terverifikasi. Pendaftaran Anda sedang menunggu persetujuan admin.',
+      }
+    })
+
+    if (failedError) throw failedError
+    return result
+  }
+
+  async function resendOtp(b, ctx = {}) {
+    const ip = ctx.ip || '127.0.0.1'
+    const whatsapp = normalizeWhatsApp(b.whatsapp)
+    const purpose = b.purpose || OTP_PURPOSE_REGISTRATION
+    check(purpose === OTP_PURPOSE_REGISTRATION, 'Tujuan OTP tidak valid.', 400)
+    return withTransaction(async client => {
+      const res = await client.query(
+        'SELECT id, status FROM accounts WHERE whatsapp = $1 FOR UPDATE',
+        [whatsapp],
+      )
+      const account = res.rows[0]
+      check(account && account.status === ACCOUNT_STATUS.PENDING_OTP, 'Akun tidak berada dalam tahap verifikasi OTP.', 400)
+      return issueOtp(client, account.id, whatsapp, ip)
+    })
   }
 
   async function logout(token) {
@@ -390,13 +632,52 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     await pool.query('DELETE FROM sessions WHERE token_digest = $1', [sha256(token)])
   }
 
-  async function activate(u, id) {
-    allow(u.role === 'admin')
-    const res = await pool.query(
-      `UPDATE accounts SET active = true WHERE id = $1 AND role = 'staff' RETURNING id`,
-      [id],
-    )
-    check(res.rowCount > 0, 'Akun petugas tidak ditemukan.', 404)
+  async function reviewRegistration(u, id, b) {
+    allow(u?.role === 'admin' && isAccountActive(u))
+    const decision = field(b.decision, 'keputusan', 20).toLowerCase()
+    check(['approve', 'reject', 'suspend'].includes(decision), 'Keputusan harus approve, reject, atau suspend.', 400)
+    const reason = field(b.reason, 'alasan keputusan', 500)
+
+    return withTransaction(async client => {
+      const res = await client.query(
+        'SELECT id, role, requested_role, status, active FROM accounts WHERE id = $1 FOR UPDATE',
+        [id],
+      )
+      const target = res.rows[0]
+      check(target && target.role !== 'admin', 'Akun pendaftar tidak ditemukan.', 404)
+      const current = accountStatus(target)
+
+      let nextStatus
+      let nextActive
+      let nextRole = target.role
+
+      if (decision === 'approve') {
+        check([ACCOUNT_STATUS.PENDING_APPROVAL, ACCOUNT_STATUS.SUSPENDED, ACCOUNT_STATUS.REJECTED].includes(current), 'Akun belum menyelesaikan verifikasi OTP atau sudah aktif.', 409)
+        nextStatus = ACCOUNT_STATUS.ACTIVE
+        nextActive = true
+        if (target.requested_role && ['user', 'staff'].includes(target.requested_role)) {
+          nextRole = target.requested_role
+        }
+      } else if (decision === 'reject') {
+        check(current === ACCOUNT_STATUS.PENDING_APPROVAL, 'Hanya pendaftaran yang menunggu persetujuan yang dapat ditolak.', 409)
+        nextStatus = ACCOUNT_STATUS.REJECTED
+        nextActive = false
+      } else {
+        check(current === ACCOUNT_STATUS.ACTIVE, 'Hanya akun aktif yang dapat ditangguhkan.', 409)
+        nextStatus = ACCOUNT_STATUS.SUSPENDED
+        nextActive = false
+        await client.query('DELETE FROM sessions WHERE account_id = $1', [target.id])
+      }
+
+      await client.query(
+        `UPDATE accounts
+         SET status = $2, active = $3, role = $4, review_reason = $5,
+             reviewed_by = $6, reviewed_at = now(), proof_attachment = NULL
+         WHERE id = $1`,
+        [target.id, nextStatus, nextActive, nextRole, reason, u.id],
+      )
+      return { id: target.id, status: nextStatus, role: nextRole }
+    })
   }
 
   async function snapshot(actor) {
@@ -961,8 +1242,10 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
   return {
     user,
     auth,
+    verifyOtp,
+    resendOtp,
     logout,
-    activate,
+    reviewRegistration,
     snapshot,
     search,
     create,

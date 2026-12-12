@@ -44,9 +44,14 @@ export function useBackend() {
 
   const login = (mode, body) => mutate(async () => {
     const result = await request('/sessions/' + mode, { method: 'POST', body })
-    setSession(result.token)
-    return result.user
+    if (result?.token) {
+      setSession(result.token)
+      return result.user
+    }
+    return result
   })
+  const verifyOtp = body => mutate(() => request('/sessions/otp/verify', { method: 'POST', body }))
+  const resendOtp = body => mutate(() => request('/sessions/otp/resend', { method: 'POST', body }))
   const logout = () => mutate(async () => {
     await request('/session', { method: 'DELETE' })
     setSession(null)
@@ -55,18 +60,19 @@ export function useBackend() {
   return {
     ...data,
     items: data?.items || [],
+    registrations: data?.registrations || [],
     directChats: data?.directChats || [],
     chatUnread: data?.chatUnread || 0,
     role: data?.user?.role,
     ready: Boolean(data),
-    error, setError, login, logout,
+    error, setError, login, verifyOtp, resendOtp, logout,
     create: body => mutate(() => request('/items', { method: 'POST', body })),
     async sendClaimMessage(id, body) {
       await request('/items/' + id + '/message', { method: 'POST', body, signal: AbortSignal.timeout(60_000) })
       void refresh()
     },
     act: (id, action, body = {}) => mutate(() => request('/items/' + id + '/' + action, { method: 'POST', body })),
-    activate: id => mutate(() => request('/staff/' + id + '/activate', { method: 'POST' })),
+    reviewRegistration: (id, body) => mutate(() => request('/admin/registrations/' + id + '/review', { method: 'POST', body })),
     sendDirectMessage: (peerId, body) => mutate(() => request('/chats/' + peerId + '/messages', { method: 'POST', body })),
     readDirectChat: (peerId, itemId) => request('/chats/' + peerId + '/read', { method: 'POST', body: { itemId } }).then(() => refresh()).catch(() => {}),
   }

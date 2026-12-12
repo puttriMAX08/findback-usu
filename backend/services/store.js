@@ -6,14 +6,25 @@ import { digits, timestamp } from '../utils/transaction.js'
 import { createAccountsService } from './accounts.js'
 import { services, personal, inArchive, updateDeadlines, hasTransaction, canReadClaimChat } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
+import { isAccountActive } from '../utils/registration.js'
 
 const APPEAL_WINDOW_MS = 2 * 60_000 // Durasi singkat khusus simulasi kelas.
 const limitedFields = ['loc', 'desc']
 
 export function createStore(state = { accounts: new Map(), sessions: new Map(), notices: [], notifiedMatches: new Set(), submissions: new Map(), items: [], sequence: 0 }) {
+  if (!state.otpChallenges) state.otpChallenges = []
+  if (!state.duplicateSignals) state.duplicateSignals = []
   const { accounts, items, notices, notifiedMatches, submissions, directChats = [] } = state
   const { editMode, matchesFor, snapshot, search } = createReportQueries(state)
-  const notify = (id,item,text,matchKey) => { if(id) notices.unshift({id,item:item.id,text,time:timestamp(),matchKey}) }
+  const activeAdminIds = () => [...accounts.values()].filter(a => a.role === 'admin' && isAccountActive(a)).map(a => a.id)
+  const notify = (id,item,text,matchKey) => {
+    if (!id) return
+    if (id === 'admin') {
+      for (const adminId of activeAdminIds()) notices.unshift({ id: adminId, item: item.id, text, time: timestamp(), matchKey })
+      return
+    }
+    notices.unshift({id,item:item.id,text,time:timestamp(),matchKey})
+  }
   const record = (item,text) => {
     item.lastActivity=Date.now()
     item.log.push(timestamp()+' — '+text)
@@ -29,7 +40,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   }
   function create(u,b) {
     sweep()
-    allow(['user','staff'].includes(u.role))
+    allow(isAccountActive(u) && ['user','staff'].includes(u.role))
     const key=b.requestId ? u.id+':'+field(b.requestId,'ID pengiriman',80) : null
     if(key && submissions.has(key))return submissions.get(key)
     const type=b.type, found=type==='temuan'
@@ -68,6 +79,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   }
   function act(u,id,action,b) {
     sweep()
+    allow(isAccountActive(u))
     const i=items.find(i=>i.id===Number(id) && !i.archived && !i.cancelled)
     check(i,'Laporan tidak ditemukan.',404)
     if(action==='edit-report' || action==='cancel-report'){
@@ -199,8 +211,9 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   }
 
   function sendDirectMessage(u, peerId, b = {}) {
+    allow(isAccountActive(u))
     const peer = accounts.get(peerId)
-    check(peer && peer.active && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
+    check(peer && isAccountActive(peer) && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
     const itemId = Number(b.itemId)
     const item = itemId ? items.find(entry => entry.id === itemId && !entry.archived && !entry.cancelled) : null
     check(item, 'Pilih laporan barang terkait untuk memulai chat.', 400)
@@ -220,8 +233,9 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   }
 
   function readDirectChat(u, peerId, b = {}) {
+    allow(isAccountActive(u))
     const peer = accounts.get(peerId)
-    check(peer && peer.active && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
+    check(peer && isAccountActive(peer) && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
     const itemId = Number(b.itemId)
     for (const chat of directChats) {
       if (chat.participants.includes(u.id) && chat.participants.includes(peerId) && (!itemId || chat.itemId === itemId)) {

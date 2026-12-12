@@ -3,6 +3,7 @@ import { publicUser } from './accounts.js'
 import { CATS } from '../config/categories.js'
 import { dateLabel, reportToday, futureReportDateError } from '../utils/reportDate.js'
 import { AREA, LOKASI_PRESET, inArea } from '../config/locations.js'
+import { IDENTITY_TYPES, REQUESTABLE_ROLES, accountStatus, isAccountActive, isRegistrationProofEnabled } from '../utils/registration.js'
 
 const recommendationScore = 40
 export const matchNoticeScore = 60
@@ -13,7 +14,7 @@ const storageLocations = [
   'Meja layanan perpustakaan Fasilkom-TI',
 ]
 
-export function createReportQueries({ accounts, items, notices, directChats = [] }) {
+export function createReportQueries({ accounts, items, notices, directChats = [], duplicateSignals = [] }) {
   function status(i) {
     if(i.cancelled)return 'Laporan dibatalkan'
     if(i.inactive)return 'Diarsipkan karena tidak aktif'
@@ -85,6 +86,9 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       locations: LOKASI_PRESET,
       storageLocations,
       areas: AREA.map(({id, label}) => ({id, label})),
+      identityTypes: IDENTITY_TYPES,
+      requestableRoles: REQUESTABLE_ROLES,
+      features: { registrationProof: isRegistrationProofEnabled() },
       today,
       futureReportDateError,
     }
@@ -111,9 +115,51 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       .sort((a, b) => (b.unread - a.unread) || (b.messages.length - a.messages.length)) : []
     const chatUnread = myDirectChats.reduce((sum, chat) => sum + chat.unread, 0) +
       itemViews.reduce((sum, item) => sum + item.claims.reduce((s, c) => s + (c.unread || 0), 0), 0)
-    return {catalog,matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:itemViews,directChats:myDirectChats,chatUnread,accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
-      notices:notices.filter(n=>n.id===u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
-        .map(({matchKey,...notice})=>notice)}
+    const isAdmin = u?.role === 'admin' && isAccountActive(u)
+    const registrations = isAdmin
+      ? [...accounts.values()]
+        .filter(a => a.role !== 'admin')
+        .map(a => {
+          const status = accountStatus(a)
+          const signals = duplicateSignals
+            .filter(s => s.matchedAccountId === a.id || (a.identityNumber && s.identityNumber === a.identityNumber) || (a.whatsapp && s.whatsapp === a.whatsapp))
+            .map(({ id, attemptedName, signalType, identityNumber, whatsapp, createdAt }) => ({ id, attemptedName, signalType, identityNumber, whatsapp, createdAt }))
+          return {
+            id: a.id,
+            name: a.name,
+            email: a.email,
+            identityType: a.identityType || (a.nim ? 'NIM' : null),
+            identityNumber: a.identityNumber || a.nim || null,
+            whatsapp: a.whatsapp || null,
+            role: a.role,
+            requestedRole: a.requestedRole || a.role,
+            status,
+            active: status === 'ACTIVE',
+            reviewReason: a.reviewReason || '',
+            reviewedBy: a.reviewedBy || null,
+            resubmitCount: a.resubmitCount || 0,
+            proofAttachment: status === 'PENDING_APPROVAL' ? (a.proofAttachment || null) : null,
+            duplicateSignals: signals,
+          }
+        })
+        .sort((a, b) => {
+          const order = { PENDING_APPROVAL: 0, PENDING_OTP: 1, REJECTED: 2, SUSPENDED: 3, ACTIVE: 4 }
+          return (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.name.localeCompare(b.name)
+        })
+      : []
+    return {
+      catalog,
+      matches,
+      staffOptions: u ? [...accounts.values()].filter(a => a.role === 'staff' && isAccountActive(a)).map(publicUser) : [],
+      user: u ? publicUser(u) : null,
+      items: itemViews,
+      directChats: myDirectChats,
+      chatUnread,
+      registrations,
+      accounts: isAdmin ? registrations.filter(a => a.role === 'staff' || a.requestedRole === 'staff') : [],
+      notices: notices.filter(n => n.id === u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
+        .map(({ matchKey, ...notice }) => notice),
+    }
   }
 
   function search(u, filters) {

@@ -164,18 +164,36 @@ test('persaingan dan keberatan membekukan persetujuan. Dua menit untuk menyangga
   db.act(other,3,'accept',{claim:b.id})
   assert.ok(item(other).claims[0].code)
 })
-test('akun, aktivasi, laporan terkait, pengiriman ulang, moderasi dan reset',()=>{
-  const {db,admin,owner,staff,item}=setup()
-  assert.throws(()=>db.auth('login',credentials('kebersihan')))
-  assert.throws(()=>db.activate(owner,'kebersihan'))
-  db.activate(admin,'kebersihan');assert.ok(db.auth('login',credentials('kebersihan')).token)
-  const reg={nim:'123',email:'demo@example.test',password:'dummy1234',name:'Demo'}
-  const session=db.auth('register',reg)
+test('akun, aktivasi lewat review, laporan terkait, pengiriman ulang, moderasi dan reset',()=>{
+  const state = createTestState()
+  let lastOtp = null
+  state.onOtpSent = payload => { lastOtp = payload }
+  const db = createStore(state)
+  const actor = id => db.user(db.auth('login', credentials(id)).token)
+  const [owner, staff, admin] = ['nia', 'satpam', 'admin'].map(actor)
+  const item = (u, id = 3) => db.snapshot(u).items.find(i => i.id === id)
+
+  assert.throws(()=>db.auth('login',credentials('kebersihan')), { status: 403 })
+  assert.throws(()=>db.reviewRegistration(owner,'kebersihan',{decision:'approve',reason:'Coba'}))
+  db.reviewRegistration(admin,'kebersihan',{decision:'approve',reason:'Data petugas terverifikasi'})
+  assert.ok(db.auth('login',credentials('kebersihan')).token)
+
+  const reg={name:'Demo',identityType:'NIM',identityNumber:'241401999',whatsapp:'0812-3456-7890',email:'demo@example.test',requestedRole:'user',password:'dummy1234',privacyConsent:true,waOptIn:true,honestyPledge:true}
+  const pending=db.auth('register',reg,{ip:'10.0.0.1'})
+  assert.equal(pending.status,'PENDING_OTP')
+  assert.equal(pending.whatsapp,'6281234567890')
+  assert.throws(()=>db.auth('login',{login:'241401999',password:reg.password}), { status: 403 })
+
+  db.verifyOtp({whatsapp:'+62 812 3456 7890',code:lastOtp.code})
+  assert.throws(()=>db.auth('login',{login:'241401999',password:reg.password}), { status: 403 })
+  db.reviewRegistration(admin,pending.accountId,{decision:'approve',reason:'Identitas mahasiswa sesuai'})
+
+  const session=db.auth('login',{login:'6281234567890',password:reg.password})
   assert.equal(db.user(session.token).role,'user')
-  assert.throws(()=>db.auth('register',reg))
-  assert.throws(()=>db.auth('login',{login:'123',password:'salah'}))
-  assert.ok(db.auth('login',{login:'123',password:reg.password}).token)
+  assert.throws(()=>db.auth('register',reg,{ip:'10.0.0.2'}), { status: 409 })
+  assert.throws(()=>db.auth('login',{login:'241401999',password:'salah'}), { status: 401 })
   db.logout(session.token);assert.equal(db.user(session.token),undefined)
+
   const body={type:'temuan',cat:'Dompet',name:'Dompet',loc:'Perpus',color:'Biru',date:'2024-12-01',secret:'Ciri privat',linkedLost:2,requestId:'satu'}
   const first=db.create(staff,body);assert.equal(first.id,db.create(staff,body).id)
   assert.equal(item(staff,first.id).secret,'Ciri privat')
@@ -490,4 +508,125 @@ test('chat laporan ke pemilik atau pelapor kehilangan dan notifikasi chat terpis
   db.act(finder,3,'read-chat',{claim:claim.id})
   assert.equal(db.snapshot(finder).chatUnread,0)
   assert.equal(item(finder).claims[0].unread,0)
+})
+
+test('M1A: registrasi, normalisasi WA, OTP (HMAC/5mnt/5x salah/cooldown/3 per jam), sinyal duplikat, multi-admin, dan bukti opsional',async(t)=>{
+  let now = 2_000_000
+  t.mock.method(Date, 'now', () => now)
+  const state = createTestState()
+  // Tambah admin kedua yang aktif untuk memastikan semua admin aktif melihat antrean
+  state.accounts.set('admin2', {
+    id: 'admin2', name: 'Admin Kedua', email: 'admin2@findback.test', role: 'admin',
+    status: 'ACTIVE', active: true, hash: scryptSync('Kampus-admin2-26', 'admin2', 32),
+  })
+  const sent = []
+  state.onOtpSent = payload => sent.push(payload)
+  const db = createStore(state)
+  const admin1 = db.user(db.auth('login', credentials('admin')).token)
+  const admin2 = db.user(db.auth('login', { login: 'admin2@findback.test', password: 'Kampus-admin2-26' }).token)
+
+  // Admin tidak dapat dibuat lewat registrasi publik
+  const baseReg = {
+    name: 'Sari', identityType: 'NIP', identityNumber: '198801012015042001',
+    whatsapp: '+62 813-9999-1111', email: 'sari@usu.ac.id', requestedRole: 'user',
+    password: 'PasswordKuat123', privacyConsent: true, waOptIn: true, honestyPledge: true,
+  }
+  assert.throws(() => db.auth('register', { ...baseReg, requestedRole: 'admin' }, { ip: '1.1.1.1' }), { status: 400 })
+
+  // Flag bukti status default mati
+  const tinyJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+  assert.throws(() => db.auth('register', { ...baseReg, proofAttachment: tinyJpeg }, { ip: '1.1.1.1' }), { status: 400 })
+
+  // Aktifkan flag bukti status sementara
+  process.env.ENABLE_REGISTRATION_PROOF = 'true'
+  try {
+    const r = db.auth('register', { ...baseReg, proofAttachment: tinyJpeg }, { ip: '1.1.1.1' })
+    assert.equal(r.status, 'PENDING_OTP')
+    assert.equal(r.whatsapp, '6281399991111')
+    assert.equal(sent.length, 1)
+
+    // Cooldown 60 detik sebelum kirim ulang
+    now += 30_000
+    assert.throws(() => db.resendOtp({ whatsapp: '081399991111' }, { ip: '1.1.1.1' }), { status: 429 })
+
+    // Lewat 60 detik -> kirim ulang ke-2 berhasil
+    now += 31_000
+    db.resendOtp({ whatsapp: '081399991111' }, { ip: '1.1.1.1' })
+    assert.equal(sent.length, 2)
+    // OTP lama sudah tidak berlaku (sekali pakai / diganti)
+    assert.throws(() => db.verifyOtp({ whatsapp: '6281399991111', code: sent[0].code }), { status: 400 })
+
+    // 4 kali salah lagi (total 5 kali salah termasuk kode lama) mengunci OTP
+    for (let k = 0; k < 4; k++) {
+      assert.throws(() => db.verifyOtp({ whatsapp: '081399991111', code: '000000' }), { status: 400 })
+    }
+    assert.throws(() => db.verifyOtp({ whatsapp: '081399991111', code: sent[1].code }), { status: 429 })
+
+    // Kirim ulang ke-3 berhasil, lalu ke-4 dalam 1 jam ditolak (maks 3/jam)
+    now += 61_000
+    db.resendOtp({ whatsapp: '081399991111' }, { ip: '1.1.1.1' })
+    assert.equal(sent.length, 3)
+    now += 61_000
+    assert.throws(() => db.resendOtp({ whatsapp: '081399991111' }, { ip: '1.1.1.1' }), { status: 429 })
+
+    // Verifikasi OTP ke-3 sukses -> PENDING_APPROVAL
+    const verified = db.verifyOtp({ whatsapp: '6281399991111', code: sent[2].code })
+    assert.equal(verified.status, 'PENDING_APPROVAL')
+    // Sekali pakai: verifikasi ulang gagal
+    assert.throws(() => db.verifyOtp({ whatsapp: '6281399991111', code: sent[2].code }), { status: 400 })
+
+    // Percobaan duplikat WA dengan format berbeda (08...) dicatat sebagai sinyal tinjauan, bukan sanksi otomatis
+    assert.throws(() => db.auth('register', {
+      ...baseReg, name: 'Peniru', identityNumber: '198801012015042099',
+      whatsapp: '081399991111', email: 'peniru@usu.ac.id', proofAttachment: undefined,
+    }, { ip: '2.2.2.2' }), { status: 409 })
+
+    // Kedua admin aktif melihat antrean, sinyal duplikat, dan bukti status sebelum keputusan
+    const q1 = db.snapshot(admin1).registrations.find(x => x.id === r.accountId)
+    const q2 = db.snapshot(admin2).registrations.find(x => x.id === r.accountId)
+    assert.equal(q1.status, 'PENDING_APPROVAL')
+    assert.equal(q2.status, 'PENDING_APPROVAL')
+    assert.equal(q1.duplicateSignals.length, 1)
+    assert.equal(q1.proofAttachment, tinyJpeg)
+
+    // Tolak wajib alasan -> status REJECTED & bukti status otomatis dihapus
+    assert.throws(() => db.reviewRegistration(admin2, r.accountId, { decision: 'reject', reason: '' }), { status: 400 })
+    db.reviewRegistration(admin2, r.accountId, { decision: 'reject', reason: 'Foto identitas buram' })
+    const afterReject = db.snapshot(admin1).registrations.find(x => x.id === r.accountId)
+    assert.equal(afterReject.status, 'REJECTED')
+    assert.equal(afterReject.proofAttachment, null)
+
+    // Pengajuan ulang terbatas setelah REJECTED (lompat > 1 jam untuk reset limit OTP)
+    now += 3_700_000
+    const resub = db.auth('register', { ...baseReg, name: 'Sari Perbaikan', proofAttachment: undefined }, { ip: '3.3.3.3' })
+    assert.equal(resub.status, 'PENDING_OTP')
+    db.verifyOtp({ whatsapp: '6281399991111', code: sent[3].code })
+    db.reviewRegistration(admin1, r.accountId, { decision: 'approve', reason: 'Data sudah jelas' })
+    const activeSession = db.auth('login', { login: '081399991111', password: baseReg.password })
+    assert.equal(db.user(activeSession.token).id, r.accountId)
+
+    // Penangguhan (SUSPENDED) mencabut sesi aktif dan memblokir aksi privat
+    db.reviewRegistration(admin2, r.accountId, { decision: 'suspend', reason: 'Pelanggaran tata tertib' })
+    assert.equal(db.user(activeSession.token), undefined)
+    assert.throws(() => db.auth('login', { login: '081399991111', password: baseReg.password }), { status: 403 })
+  } finally {
+    delete process.env.ENABLE_REGISTRATION_PROOF
+  }
+
+  // Pastikan celah /staff/:id/activate sudah tertutup (404) lewat HTTP Express
+  const socketPath = process.platform === 'win32' ? '\\\\.\\pipe\\findback-m1a-' + randomUUID() : join(tmpdir(), 'findback-m1a-' + randomUUID() + '.sock')
+  const server = createApi(db).listen(socketPath)
+  try {
+    await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject) })
+    const adminToken = db.auth('login', credentials('admin')).token
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request({ socketPath, path: '/staff/kebersihan/activate', method: 'POST', headers: { Authorization: 'Bearer ' + adminToken } }, res => {
+        res.resume(); res.on('end', () => resolve(res.statusCode))
+      })
+      req.on('error', reject); req.end()
+    })
+    assert.equal(status, 404)
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
 })

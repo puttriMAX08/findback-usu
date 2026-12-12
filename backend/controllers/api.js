@@ -1,3 +1,9 @@
+function clientIp(req) {
+  const forwarded = req.get('x-forwarded-for')
+  if (forwarded) return forwarded.split(',')[0].trim()
+  return req.ip || req.socket?.remoteAddress || '127.0.0.1'
+}
+
 export function createPublicControllers(store) {
   return {
     async state(req, res) {
@@ -11,7 +17,13 @@ export function createPublicControllers(store) {
       if (mode !== 'login' && mode !== 'register') {
         return res.status(404).json({ error: 'Endpoint tidak ditemukan.' })
       }
-      res.json(await store.auth(mode, req.body || {}))
+      res.json(await store.auth(mode, req.body || {}, { ip: clientIp(req) }))
+    },
+    async verifyOtp(req, res) {
+      res.json(await store.verifyOtp(req.body || {}))
+    },
+    async resendOtp(req, res) {
+      res.json(await store.resendOtp(req.body || {}, { ip: clientIp(req) }))
     },
   }
 }
@@ -34,15 +46,14 @@ export function createPrivateControllers(store) {
       const { bytes, type } = await store.messageImage(req.actor, id, claim, message)
       res.type(type).set('X-Content-Type-Options', 'nosniff').send(bytes)
     },
-    async activate(req, res) {
-      await store.activate(req.actor, req.params.id)
-      res.sendStatus(204)
+    async reviewRegistration(req, res) {
+      res.json(await store.reviewRegistration(req.actor, req.params.id, req.body || {}))
     },
     async sendDirectMessage(req, res) {
       res.status(201).json(await store.sendDirectMessage(req.actor, req.params.peerId, req.body || {}))
     },
     async readDirectChat(req, res) {
-      await store.readDirectChat(req.actor, req.params.peerId, req.body || {})
+      await store.readDirectChat(req.actor, req.params.peerId)
       res.sendStatus(204)
     },
   }

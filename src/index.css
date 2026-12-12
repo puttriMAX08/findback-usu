@@ -358,3 +358,16 @@ footer .wrap{gap:20px}
   .card .card-foot{margin-top:auto;padding-top:7px;flex-direction:column;align-items:flex-start;gap:4px}
   .card .item-status{margin-left:0;text-align:left}
 }
+
+/* M1A — Registrasi, OTP, dan Antrean Persetujuan Admin */
+.consent-group { border: 1px solid var(--line, #2a3a35); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; margin: 8px 0; }
+.consent-group legend { font-size: 0.85rem; font-weight: 600; padding: 0 6px; }
+.consent-check { display: flex !important; flex-direction: row !important; align-items: flex-start; gap: 8px; font-size: 0.88rem; line-height: 1.4; cursor: pointer; }
+.consent-check input[type="checkbox"] { width: auto; margin-top: 3px; flex-shrink: 0; }
+.reg-list { display: grid; gap: 12px; margin-top: 12px; }
+.reg-card { border: 1px solid var(--line, #2a3a35); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; }
+.reg-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.dup-flag { display: inline-flex; align-items: center; gap: 4px; font-size: 0.78rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(245, 158, 11, 0.18); color: #f59e0b; margin-left: 6px; }
+.dup-detail { display: grid; gap: 4px; padding: 8px 10px; border-radius: 8px; background: rgba(245, 158, 11, 0.08); font-size: 0.82rem; }
+.reg-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.reg-actions input { flex: 1 1 220px; }

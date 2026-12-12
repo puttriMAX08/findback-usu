@@ -1,43 +1,173 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowRight, Eye, EyeOff } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Eye, EyeOff, RefreshCw } from 'lucide-react'
 import { Artwork } from '../assets/Artwork'
+import PhotoInput from '../components/PhotoInput'
 
-function AccessPage({ login, register = false }) {
+function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const rawNext = params.get('next') || ''
   const nextPath = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : ''
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [proofAttachment, setProofAttachment] = useState()
+  const [step, setStep] = useState('form') // 'form' | 'otp' | 'pending_approval'
+  const [otpWhatsapp, setOtpWhatsapp] = useState('')
+  const [otpCode, setOtpCode] = useState('')
+  const [cooldown, setCooldown] = useState(0)
+  const [statusMessage, setStatusMessage] = useState('')
+
+  const identityTypes = catalog?.identityTypes || [
+    { id: 'NIM', label: 'NIM (Mahasiswa)' },
+    { id: 'NIP', label: 'NIP (Dosen / Tendik)' },
+    { id: 'NIDN', label: 'NIDN (Dosen)' },
+    { id: 'ID_PETUGAS', label: 'ID Petugas Kampus' },
+  ]
+  const requestableRoles = catalog?.requestableRoles || [
+    { id: 'user', label: 'Pengguna kampus (Mahasiswa / Dosen / Tendik)' },
+    { id: 'staff', label: 'Petugas layanan (Satpam / Kebersihan)' },
+  ]
+  const proofEnabled = Boolean(catalog?.features?.registrationProof)
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const timer = setInterval(() => setCooldown(prev => (prev > 0 ? prev - 1 : 0)), 1000)
+    return () => clearInterval(timer)
+  }, [cooldown])
+
   async function submit(event) {
     event.preventDefault()
     if (busy) return
-    const fields = Object.fromEntries(new FormData(event.currentTarget))
+    const formData = new FormData(event.currentTarget)
+    const fields = Object.fromEntries(formData)
+    if (register) {
+      fields.privacyConsent = formData.get('privacyConsent') === 'on'
+      fields.waOptIn = formData.get('waOptIn') === 'on'
+      fields.honestyPledge = formData.get('honestyPledge') === 'on'
+      if (proofEnabled && proofAttachment) fields.proofAttachment = proofAttachment
+    }
     setBusy(true)
     try {
-      const user = await login(register ? 'register' : 'login', fields)
-      if (user) {
-        const fallback = ({admin:'/admin', staff:'/petugas'})[user.role] || '/'
-        const canUseNext = nextPath && (user.role !== 'admin' || !nextPath.startsWith('/lapor'))
+      const result = await login(register ? 'register' : 'login', fields)
+      if (!result) return
+      if (register && result.status === 'PENDING_OTP') {
+        setOtpWhatsapp(result.whatsapp)
+        setCooldown(result.cooldownSeconds || 60)
+        setStep('otp')
+        return
+      }
+      if (result.role) {
+        const fallback = ({ admin: '/admin', staff: '/petugas' })[result.role] || '/'
+        const canUseNext = nextPath && (result.role !== 'admin' || !nextPath.startsWith('/lapor'))
         navigate(canUseNext ? nextPath : fallback)
       }
     } finally { setBusy(false) }
   }
+
+  async function submitOtp(event) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    try {
+      const result = await verifyOtp({ whatsapp: otpWhatsapp, code: otpCode.trim(), purpose: 'registration' })
+      if (result?.status === 'PENDING_APPROVAL') {
+        setStatusMessage(result.message || 'OTP terverifikasi. Pendaftaran Anda sedang menunggu persetujuan admin.')
+        setStep('pending_approval')
+      }
+    } finally { setBusy(false) }
+  }
+
+  async function handleResend() {
+    if (busy || cooldown > 0) return
+    setBusy(true)
+    try {
+      const result = await resendOtp({ whatsapp: otpWhatsapp, purpose: 'registration' })
+      if (result?.status === 'PENDING_OTP') {
+        setCooldown(result.cooldownSeconds || 60)
+        setOtpCode('')
+      }
+    } finally { setBusy(false) }
+  }
+
   return <section className="access-shell">
     <aside className="access-art"><div><span>FindBack</span><p>Fakultas Ilmu Komputer dan Teknologi Informasi</p></div><Artwork kind="kampus" label="Ilustrasi kampus"/></aside>
-    <form className="access-form" onSubmit={submit}><h1>{register ? 'Daftar akun' : 'Masuk ke FindBack'}</h1>
-      <p>{register ? 'Buat akun mahasiswa untuk melaporkan dan mengklaim barang.' : 'Gunakan NIM atau email yang terdaftar di FindBack.'}</p>
-      {register ? <><label>Nama lengkap<input name="name" autoComplete="name" required/></label>
-        <label>NIM<input name="nim" inputMode="numeric" pattern="[0-9]+" required/></label>
-        <label>Email<input name="email" type="email" autoComplete="email" required/></label></> :
-        <label>NIM atau email<input name="login" autoComplete="username" autoCapitalize="none" required/></label>}
-      <label htmlFor="password">Kata sandi</label><div className="password-field"><input id="password" name="password" type={visible?'text':'password'} minLength={register?8:undefined} autoComplete={register?'new-password':'current-password'} required/>
-      <button type="button" aria-label={visible?'Sembunyikan kata sandi':'Tampilkan kata sandi'} onClick={()=>setVisible(!visible)}>{visible?<EyeOff size={18}/>:<Eye size={18}/>}</button></div>
-      {register && <small>Gunakan minimal 8 karakter.</small>}
-      <button className="btn primary-access" disabled={busy}>{busy?'Memproses…':register?'Buat akun':'Masuk'} <ArrowRight size={17}/></button>
-      <p className="access-switch">{register?'Sudah punya akun?':'Belum punya akun?'} <Link to={(register?'/masuk':'/daftar') + (nextPath ? '?next=' + encodeURIComponent(nextPath) : '')}>{register?'Masuk':'Daftar sebagai mahasiswa'}</Link></p>
-    </form>
+
+    {register && step === 'otp' ? (
+      <form className="access-form" onSubmit={submitOtp}>
+        <h1>Verifikasi OTP WhatsApp</h1>
+        <p>Masukkan kode OTP 6 digit yang dikirim ke WhatsApp <b>+{otpWhatsapp}</b>. Kode berlaku 5 menit (maksimal 5 kali percobaan).</p>
+        <label>Kode OTP 6 digit
+          <input value={otpCode} onChange={e => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} placeholder="123456" required/>
+        </label>
+        <button className="btn primary-access" disabled={busy || otpCode.length !== 6}>{busy ? 'Memverifikasi…' : 'Verifikasi OTP'} <ArrowRight size={17}/></button>
+        <div className="row">
+          <button type="button" className="btn alt" disabled={busy || cooldown > 0} onClick={handleResend}>
+            <RefreshCw size={15}/> {cooldown > 0 ? `Kirim ulang (${cooldown} dtk)` : 'Kirim ulang OTP'}
+          </button>
+          <button type="button" className="btn alt" disabled={busy} onClick={() => setStep('form')}>Ubah data</button>
+        </div>
+      </form>
+    ) : register && step === 'pending_approval' ? (
+      <div className="access-form">
+        <h1><CheckCircle2 size={24}/> Menunggu persetujuan admin</h1>
+        <p>{statusMessage}</p>
+        <p className="note">Selama akun belum berstatus aktif (<code>ACTIVE</code>), Anda tetap dapat melihat daftar barang publik, namun belum dapat membuat laporan, klaim, atau chat.</p>
+        <div className="row">
+          <Link className="btn" to="/">Lihat daftar publik</Link>
+          <Link className="btn alt" to="/masuk">Ke halaman Masuk</Link>
+        </div>
+      </div>
+    ) : (
+      <form className="access-form" onSubmit={submit}>
+        <h1>{register ? 'Daftar akun' : 'Masuk ke FindBack'}</h1>
+        <p>{register ? 'Lengkapi identitas kampus dan verifikasi WhatsApp. Akun aktif setelah disetujui admin.' : 'Gunakan nomor identitas (NIM/NIP/NIDN/ID petugas), nomor WhatsApp, atau email yang terdaftar.'}</p>
+
+        {register ? <>
+          <label>Nama lengkap<input name="name" autoComplete="name" maxLength={80} required/></label>
+          <div className="row">
+            <label>Jenis identitas
+              <select name="identityType" defaultValue="NIM" required>
+                {identityTypes.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+              </select>
+            </label>
+            <label>Nomor identitas<input name="identityNumber" maxLength={32} placeholder="Contoh: 241401001" required/></label>
+          </div>
+          <label>Nomor WhatsApp<input name="whatsapp" inputMode="tel" placeholder="08xx / 628xx / +628xx" required/></label>
+          <label>Email (opsional)<input name="email" type="email" autoComplete="email" placeholder="nama@usu.ac.id"/></label>
+          <label>Peran yang diminta
+            <select name="requestedRole" defaultValue="user" required>
+              {requestableRoles.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
+            </select>
+          </label>
+        </> : (
+          <label>Identitas, WhatsApp, atau email<input name="login" autoComplete="username" autoCapitalize="none" required/></label>
+        )}
+
+        <label htmlFor="password">Kata sandi</label>
+        <div className="password-field">
+          <input id="password" name="password" type={visible ? 'text' : 'password'} minLength={register ? 8 : undefined} autoComplete={register ? 'new-password' : 'current-password'} required/>
+          <button type="button" aria-label={visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18}/> : <Eye size={18}/>}</button>
+        </div>
+        {register && <small>Gunakan minimal 8 karakter.</small>}
+
+        {register && proofEnabled && (
+          <PhotoInput label="Bukti status kampus (privat, opsional — dihapus setelah keputusan admin)" preview={proofAttachment} onChange={setProofAttachment}/>
+        )}
+
+        {register && (
+          <fieldset className="consent-group">
+            <legend>Persetujuan wajib</legend>
+            <label className="consent-check"><input type="checkbox" name="privacyConsent" required/> Saya menyetujui kebijakan privasi dan pemrosesan data identitas untuk verifikasi akun FindBack.</label>
+            <label className="consent-check"><input type="checkbox" name="waOptIn" required/> Saya menyetujui pengiriman kode OTP dan pemberitahuan akun melalui WhatsApp.</label>
+            <label className="consent-check"><input type="checkbox" name="honestyPledge" required/> Saya menyatakan data yang diisi benar dan bertanggung jawab atas penggunaannya.</label>
+          </fieldset>
+        )}
+
+        <button className="btn primary-access" disabled={busy}>{busy ? 'Memproses…' : register ? 'Kirim OTP WhatsApp' : 'Masuk'} <ArrowRight size={17}/></button>
+        <p className="access-switch">{register ? 'Sudah punya akun?' : 'Belum punya akun?'} <Link to={(register ? '/masuk' : '/daftar') + (nextPath ? '?next=' + encodeURIComponent(nextPath) : '')}>{register ? 'Masuk' : 'Daftar akun'}</Link></p>
+      </form>
+    )}
   </section>
 }
 export function Login(props) { return <AccessPage {...props}/> }
