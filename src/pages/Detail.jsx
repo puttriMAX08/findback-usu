@@ -81,7 +81,10 @@ export default function Detail({items,role,act,staffOptions,catalog}) {
       </div>
       <ReportActions item={it} act={act}/></div>
       {it.claims.length>0 && <div className="box"><h2>Klaim barang</h2>{it.arbitration && <p className="note">Admin meninjau bukti dan keberatan sebelum serah terima.</p>}
-        {it.claims.map((c,k)=><p key={c.id}><Link to={'/klaim/'+id+'/chat?klaim='+c.id}>{c.mine?'Klaim saya':'Berkas klaim '+(k+1)}</Link> · {c.state}</p>)}</div>}
+        {it.claims.map((c,k)=><p className="row" key={c.id}>
+          <Link className="btn sm" to={'/klaim/'+id+'/chat?klaim='+c.id}>{c.mine?'Klaim saya':'Berkas klaim '+(k+1)}</Link>
+          <span>{c.state}</span>
+        </p>)}</div>}
       {(it.canComplain || it.complaints.length>0) && <section className="box"><h2>Pengaduan pengembalian</h2>
         {it.canComplain && <form onSubmit={async e=>{e.preventDefault();await act(id,'complain',{text:new FormData(e.currentTarget).get('text')})}}><label>Alasan dan bukti pendukung<textarea name="text" required maxLength={1000} placeholder="Jelaskan mengapa pengembalian ini perlu diperiksa."/></label><button className="btn alt">Kirim pengaduan ke admin</button></form>}
         {it.complaints.map(c=><article key={c.id}><p>{c.text}</p><p className="note">{c.result || 'Menunggu pemeriksaan admin.'}</p>{role==='admin' && !c.result && <form onSubmit={e=>{e.preventDefault();act(id,'resolve-complaint',{id:c.id,reason:new FormData(e.currentTarget).get('reason')})}}><label>Hasil pemeriksaan dan tindak lanjut<textarea required name="reason" maxLength={1000}/></label><button className="btn">Catat penyelesaian</button></form>}</article>)}</section>}

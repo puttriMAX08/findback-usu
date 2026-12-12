@@ -4,6 +4,7 @@ import { loadActor, requireActor } from './middleware/session.js'
 import { handleError, notFound } from './middleware/errors.js'
 import { createPublicRoutes, createPrivateRoutes } from './routes/api.js'
 import { createStore } from './services/store.js'
+import { chatImageSizeError } from './schema/chatImageFormat.js'
 
 export function createApi(store = createStore()) {
   const api = express()
@@ -12,8 +13,12 @@ export function createApi(store = createStore()) {
     res.set('Cache-Control', 'no-store')
     next()
   })
-  api.use(express.json({ limit: '220kb' }))
   api.use(loadActor(store))
+  api.post('/items/:id/message', requireActor, express.json({ limit: '7mb' }), (error, req, res, next) => {
+    if (error.type === 'entity.too.large') return res.status(413).json({ error: chatImageSizeError })
+    next(error)
+  })
+  api.use(express.json({ limit: '220kb' }))
   api.use(createPublicRoutes(store))
   api.use(requireActor, createPrivateRoutes(store))
   api.use(notFound)

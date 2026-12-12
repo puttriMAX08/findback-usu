@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { createMemoryState } from '../config/memory.js'
 import { reportFields, image } from '../schema/report.js'
+import { chatImage } from '../schema/chatImage.js'
 import { allow, check, field } from '../utils/validation.js'
 import { digits, timestamp } from '../utils/transaction.js'
 import { createAccountsService } from './accounts.js'
-import { services, personal, inArchive, updateDeadlines, hasTransaction } from './lifecycle.js'
+import { services, personal, inArchive, updateDeadlines, hasTransaction, canReadClaimChat } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
 
 const APPEAL_WINDOW_MS = 2 * 60_000 // Durasi singkat khusus simulasi kelas.
@@ -140,9 +141,13 @@ export function createStore(state = createMemoryState()) {
     check(c,'Klaim tidak ditemukan.',404)
     const mine=u.id===c.actor, holds=u.id===i.custodian, mediator=u.role==='admin' && i.arbitration
     if(action==='message'){
-      allow(mine || holds || mediator)
-      const text=field(b.text,'pesan')
-      c.version++;c.messages.push({by:mine?'Pengaju':holds?'Penyimpan':'Admin',text,time:timestamp()})
+      allow(canReadClaimChat(u,i,c))
+      const requestId = b.requestId === undefined ? undefined : field(b.requestId,'ID pengiriman',80)
+      if (requestId && c.messages.some(message => message.sender === u.id && message.requestId === requestId)) return
+      const attachment = b.image === undefined ? undefined : chatImage(b.image)
+      const text = attachment && (b.text === undefined || (typeof b.text === 'string' && !b.text.trim())) ? '' : field(b.text,'pesan')
+      c.version++
+      c.messages.push({id:randomUUID(),sender:u.id,requestId,by:mine?'Pengaju':holds?'Penyimpan':'Admin',text,time:timestamp(),image:attachment})
       for(const recipient of new Set([c.actor,i.custodian,...(i.arbitration?['admin']:[])]))if(recipient!==u.id)notify(recipient,i,'Pesan baru pada klaim.')
       return
     }
@@ -187,6 +192,14 @@ export function createStore(state = createMemoryState()) {
     ...createAccountsService(state),
     create,
     act,
+    messageImage(u, id, claimId, messageId) {
+      const item = items.find(entry => entry.id === Number(id) && !entry.archived && !entry.cancelled)
+      const claim = item?.claims.find(entry => entry.id === claimId)
+      check(claim && canReadClaimChat(u, item, claim), 'Gambar tidak tersedia untuk akun ini.', 404)
+      const attachment = claim.messages.find(message => message.id === messageId)?.image
+      check(attachment, 'Gambar tidak tersedia untuk akun ini.', 404)
+      return attachment
+    },
     snapshot(actor) {
       sweep()
       return snapshot(actor)
