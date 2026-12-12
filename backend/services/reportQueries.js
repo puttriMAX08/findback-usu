@@ -7,8 +7,13 @@ import { AREA, LOKASI_PRESET, inArea } from '../config/locations.js'
 const recommendationScore = 40
 export const matchNoticeScore = 60
 export const matchKey = (lost, found) => `${lost}:${found}`
+const storageLocations = [
+  ...Object.values(services).map(service => service.location),
+  'Ruang administrasi Fasilkom-TI',
+  'Meja layanan perpustakaan Fasilkom-TI',
+]
 
-export function createReportQueries({ accounts, items, notices }) {
+export function createReportQueries({ accounts, items, notices, directChats = [] }) {
   function status(i) {
     if(i.cancelled)return 'Laporan dibatalkan'
     if(i.inactive)return 'Diarsipkan karena tidak aktif'
@@ -38,7 +43,9 @@ export function createReportQueries({ accounts, items, notices }) {
     const related=type==='hilang'?items.filter(f=>f.linkedLost===id && canSeeReport(f,u)).map(f=>({id:f.id,name:f.name})):[]
     const linked=items.find(l=>l.id===linkedLost)
     const mode=editMode(i,u)
-    return {id,type,name,cat,color,loc,date,dateLabel:dateLabel(date,today),desc,log,linkedLost:linked && canSeeReport(linked,u)?linkedLost:undefined,photo,related,
+    const contactAccount=u && !i.cancelled ? (i.custodian && i.custodian!==u.id ? accounts.get(i.custodian) : (i.author!==u.id ? accounts.get(i.author) : null)) : null
+    const contactPeer=contactAccount?.active ? publicUser(contactAccount) : null
+    return {id,type,name,cat,color,loc,date,dateLabel:dateLabel(date,today),desc,log,linkedLost:linked && canSeeReport(linked,u)?linkedLost:undefined,photo,related,contactPeer,
       cancelled:!!i.cancelled, editMode:mode, canCancelReport:mode==='full', reportVersion:mode?(i.reportVersion || 0):undefined,
       editSecret:mode==='full'?i.secret:undefined,
       inArchive:inArchive(i), inactive:!!i.inactive, service:services[i.target || i.custodian]?.name,
@@ -52,7 +59,8 @@ export function createReportQueries({ accounts, items, notices }) {
       reviewer, arbitration:i.arbitration, handoverStarted:i.claims.some(c=>c.pickup), appealUntil:i.claims.some(c=>c.actor===me) ? i.claims.find(c=>c.state==='Disetujui')?.waitUntil : undefined, canArchive:u?.role==='admin' && !i.cancelled && !i.complaints.length && !hasTransaction(items,i) && !i.claims.length && !i.target && (i.type==='hilang' || i.returned),
       claims:i.claims.filter(c=>involved || c.actor===me).map(c=>({
         id:c.id, mine:c.actor===me,state:c.state,waitUntil:c.waitUntil,version:c.version,attachment:c.attachment,evidence:c.evidence,reason:c.reason,appeal:c.appeal,
-        messages:c.messages, pickup:!!c.pickup, locked:c.pickup?.attempts>=5, code:c.actor===me?c.pickup?.code:undefined
+        unread:me ? c.messages.slice(c.lastRead?.[me] ?? 0).filter(m=>m.actor!==me).length : 0,
+        messages:c.messages.map(({by,text,time})=>({by,text,time})), pickup:!!c.pickup, locked:c.pickup?.attempts>=5, code:c.actor===me?c.pickup?.code:undefined
       }))}
   }
   function matchesFor(report) {
@@ -75,11 +83,36 @@ export function createReportQueries({ accounts, items, notices }) {
     const catalog = {
       categories: CATS,
       locations: LOKASI_PRESET,
+      storageLocations,
       areas: AREA.map(({id, label}) => ({id, label})),
       today,
       futureReportDateError,
     }
-    return {catalog,matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:items.filter(i=>canSeeReport(i,u)).map(i=>view(i,u,today)),accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
+    const itemViews = items.filter(i=>canSeeReport(i,u)).map(i=>view(i,u,today))
+    const chatPeers = u ? [...accounts.values()].filter(a=>a.active && a.id!==u.id).map(publicUser) : []
+    const myDirectChats = u ? directChats
+      .filter(c => c.participants.includes(u.id))
+      .map(c => {
+        const peerId = c.participants.find(id => id !== u.id)
+        const peer = accounts.get(peerId)
+        if (!peer) return null
+        const readAt = c.lastRead?.[u.id] ?? 0
+        const unread = c.messages.slice(readAt).filter(m => m.from !== u.id).length
+        return {
+          id: c.id,
+          peer: publicUser(peer),
+          itemId: c.itemId,
+          unread,
+          messages: c.messages.map(({ id, from, byName, role, text, attachment, time }) => ({
+            id, mine: from === u.id, byName, role, text, attachment, time,
+          })),
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => (b.unread - a.unread) || (b.messages.length - a.messages.length)) : []
+    const chatUnread = myDirectChats.reduce((sum, chat) => sum + chat.unread, 0) +
+      itemViews.reduce((sum, item) => sum + item.claims.reduce((s, c) => s + (c.unread || 0), 0), 0)
+    return {catalog,matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:itemViews,chatPeers,directChats:myDirectChats,chatUnread,accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
       notices:notices.filter(n=>n.id===u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
         .map(({matchKey,...notice})=>notice)}
   }

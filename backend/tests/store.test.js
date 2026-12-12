@@ -1,5 +1,5 @@
 import http from 'node:http'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, scryptSync } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -10,8 +10,31 @@ import { matching } from '../services/lifecycle.js'
 import { futureReportDateError, reportToday } from '../utils/reportDate.js'
 
 const credentials = id => ({login:id+'@findback.test',password:'Kampus-'+id+'-26'})
+function createTestState(){
+  const baseAccounts = [
+    { id: 'ari', name: 'Ari', role: 'user', nim: '241401001' },
+    { id: 'nia', name: 'Nia', role: 'user', nim: '241401002' },
+    { id: 'bima', name: 'Bima', role: 'user', nim: '241401003' },
+    { id: 'satpam', name: 'Satpam Fasilkom-TI', role: 'staff' },
+    { id: 'kebersihan', name: 'Petugas Kebersihan', role: 'staff' },
+    { id: 'admin', name: 'Admin kampus', role: 'admin' },
+  ]
+  const accounts = new Map(baseAccounts.map(u => [u.id, {
+    ...u, email: u.id + '@findback.test', hash: scryptSync('Kampus-' + u.id + '-26', u.id, 32),
+    active: u.id !== 'kebersihan',
+  }]))
+  const items = [
+    { id: 1, type: 'temuan', name: 'Dompet kulit hitam', cat: 'Dompet', color: 'Hitam', loc: 'Pendopo Fasilkom-TI', date: '2026-11-28', status: 'Dititipkan ke petugas', desc: 'Ditemukan di dalam area pendopo.', photo: '/foto/dompet-hitam.jpg', log: ['28 Nov 10.15 - Laporan temuan dibuat', '28 Nov 11.00 - Diterima Satpam'], author: 'ari', custodian: 'satpam', target: null, deposit: null, secret: 'Ada kartu perpustakaan dan sobekan tiket biru di saku dalam.', returned: false },
+    { id: 2, type: 'hilang', name: 'Dompet cokelat', cat: 'Dompet', color: 'Cokelat', loc: 'Ruang Kelas Fasilkom-TI', date: '2026-11-27', status: 'Dicari', desc: 'Terakhir terlihat di bangku barisan belakang.', photo: '/foto/dompet-cokelat.jpg', log: ['27 Nov 15.30 - Laporan kehilangan dibuat'], author: 'nia', custodian: null, target: null, deposit: null, secret: '', returned: false },
+    { id: 3, type: 'temuan', name: 'Kunci motor Honda', cat: 'Kunci', color: 'Hitam', loc: 'Parkiran Fasilkom-TI', date: '2026-11-29', status: 'Disimpan penemu', desc: 'Remote kunci motor hitam dengan gantungan hitam dan satu anak kunci.', photo: '/foto/kunci-motor.jpg', log: ['29 Nov 08.20 - Laporan temuan dibuat'], author: 'ari', custodian: 'ari', target: null, deposit: null, secret: 'Huruf A tergores di belakang kepala kunci.', returned: false },
+    { id: 4, type: 'hilang', name: 'Payung lipat biru', cat: 'Payung', color: 'Biru', loc: 'Ruang Kelas 106', date: '2026-11-26', status: 'Dicari', desc: 'Ada stiker kecil di gagang.', photo: '/foto/payung-biru.jpg', log: ['26 Nov 13.10 - Laporan kehilangan dibuat'], author: 'bima', custodian: null, target: null, deposit: null, secret: '', returned: false },
+    { id: 5, type: 'temuan', name: 'Kartu Tanda Mahasiswa', cat: 'Kartu', color: 'Putih', loc: 'Lab Pemrograman 2', date: '2026-11-30', status: 'Menunggu diserahkan', desc: 'Ditemukan di dekat meja aslab.', photo: '/foto/ktm.jpg', log: ['30 Nov 09.00 - Laporan temuan dibuat'], author: 'ari', custodian: 'ari', target: 'kebersihan', deposit: '123456', secret: 'Selubung kartu bertanda bintang kecil.', returned: false },
+    { id: 6, type: 'temuan', name: 'Earphone berkabel', cat: 'Elektronik', color: 'Putih', loc: 'WiFi Corner', date: '2026-11-25', status: 'Dikembalikan', desc: 'Kabel putih dengan konektor Lightning.', photo: '/foto/earphone.jpg', log: ['25 Nov 12.00 - Laporan temuan dibuat', '26 Nov 16.00 - Barang dikembalikan ke pemilik'], author: 'ari', custodian: 'ari', target: null, deposit: null, secret: '', returned: true },
+  ].map(item => ({ ...item, complaints: [], lastActivity: Date.now(), claims: [], arbitration: false, archived: false }))
+  return { accounts, sessions: new Map(), notices: [], notifiedMatches: new Set(), submissions: new Map(), directChats: [], items, sequence: 6 }
+}
 function setup(){
-  const db=createStore()
+  const db=createStore(createTestState())
   const actor=id=>db.user(db.auth('login',credentials(id)).token)
   const [finder,owner,other,staff,admin]=['ari','nia','bima','satpam','admin'].map(actor)
   const item=(u,id=3)=>db.snapshot(u).items.find(i=>i.id===id)
@@ -161,11 +184,11 @@ test('akun, aktivasi, laporan terkait, pengiriman ulang, moderasi dan reset',()=
   assert.throws(()=>db.act(admin,first.id,'archive',{reason:'Sembunyikan'}))
   db.act(admin,4,'archive',{reason:'Laporan ganda'})
   assert.equal(item(owner,4),undefined)
-  assert.equal(createStore().snapshot(null).items.length,6)
+  assert.equal(createStore(createTestState()).snapshot(null).items.length,6)
 })
 test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
   const socketPath=process.platform==='win32'?'\\\\.\\pipe\\findback-'+randomUUID():join(tmpdir(),'findback-'+randomUUID()+'.sock')
-  const server=createApi().listen(socketPath)
+  const server=createApi(createStore(createTestState())).listen(socketPath)
   try{
     await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject)})
     const call=(path,method='GET',body,token)=>new Promise((resolve,reject)=>{
@@ -184,11 +207,24 @@ test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
     const pub=await (await call('/state')).json()
     assert.ok(pub.catalog.categories.includes('Dompet'))
     assert.ok(pub.catalog.locations.length > 0)
+    assert.ok(pub.catalog.storageLocations.includes('Pos keamanan fakultas'))
+    assert.ok(pub.catalog.storageLocations.includes('Ruang petugas kebersihan'))
     assert.ok(pub.catalog.areas.some(area => area.id === 'lab'))
     assert.match(pub.catalog.today, /^\d{4}-\d{2}-\d{2}$/)
     assert.ok(pub.items.every(item => item.dateLabel))
     assert.equal(pub.catalog.areas[0].keys, undefined)
     assert.equal(pub.items.find(i=>i.id===3).claims.length,0)
+    const {token: staffToken} = await (await call('/sessions/login', 'POST', credentials('satpam'))).json()
+    const storage = () => call('/state', 'GET', null, staffToken)
+      .then(result => result.json().items.find(i => i.id === 1).storage)
+    const saveLocation = location => call('/items/1/storage', 'POST', {location}, staffToken)
+    const preset = pub.catalog.storageLocations[1]
+    assert.equal((await saveLocation(preset)).status, 204)
+    assert.equal(await storage(), preset)
+    assert.equal((await saveLocation('   ')).status, 400)
+    assert.equal(await storage(), preset)
+    assert.equal((await saveLocation('  Lemari inventaris lantai 2  ')).status, 204)
+    assert.equal(await storage(), 'Lemari inventaris lantai 2')
     const search = async (query, session) => {
       const result = await call('/items?' + query, 'GET', null, session)
       assert.equal(result.status, 200)
@@ -378,4 +414,33 @@ test('transaksi temuan tertaut membatasi edit dan pembatalan laporan kehilangan'
   db.act(staff,id,'approve',{claim:claim.id,reason:'Sesuai',version:claim.version})
   assert.equal(item(owner,2).editMode,null)
   assert.throws(()=>db.act(owner,2,'edit-report',{version:0,loc:'Pendopo'}),{status:409})
+})
+
+test('chat sesama akun dan notifikasi chat terpisah dari kabar laporan',()=>{
+  const {db,finder,owner,other,item}=setup()
+  assert.equal(db.snapshot(null).chatPeers.length,0)
+  assert.equal(db.snapshot(null).chatUnread,0)
+  assert.ok(db.snapshot(owner).chatPeers.some(p=>p.id==='ari'))
+  assert.equal(db.snapshot(owner).chatPeers.some(p=>p.id==='nia'),false)
+
+  db.sendDirectMessage(owner,finder.id,{text:'Halo, apakah kunci masih disimpan?',itemId:3})
+  assert.equal(db.snapshot(owner).chatUnread,0)
+  assert.equal(db.snapshot(finder).chatUnread,1)
+  assert.equal(db.snapshot(other).directChats.length,0)
+  assert.equal(db.snapshot(finder).directChats[0].itemId,3)
+
+  db.readDirectChat(finder,owner.id)
+  assert.equal(db.snapshot(finder).chatUnread,0)
+
+  db.act(owner,3,'claim',{evidence:'Ada goresan huruf A'})
+  const claim=item(finder).claims[0]
+  const noticeCountBefore=db.snapshot(finder).notices.length
+  db.act(owner,3,'message',{claim:claim.id,text:'Ini detail tambahannya'})
+  assert.equal(db.snapshot(finder).notices.length,noticeCountBefore)
+  assert.equal(db.snapshot(finder).chatUnread,1)
+  assert.equal(item(finder).claims[0].unread,1)
+
+  db.act(finder,3,'read-chat',{claim:claim.id})
+  assert.equal(db.snapshot(finder).chatUnread,0)
+  assert.equal(item(finder).claims[0].unread,0)
 })

@@ -3,9 +3,9 @@ import { fileURLToPath } from 'node:url'
 import { loadActor, requireActor } from './middleware/session.js'
 import { handleError, notFound } from './middleware/errors.js'
 import { createPublicRoutes, createPrivateRoutes } from './routes/api.js'
-import { createStore } from './services/store.js'
+import { createPgStore } from './services/pgStore.js'
 
-export function createApi(store = createStore()) {
+export function createApi(store = createPgStore()) {
   const api = express()
   api.disable('x-powered-by')
   api.use((req, res, next) => {
