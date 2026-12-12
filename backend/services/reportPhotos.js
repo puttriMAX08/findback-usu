@@ -40,11 +40,7 @@ export function validPhotoAreas(areas) {
   })
 }
 
-function obscureRegion(image, area) {
-  const left = Math.floor(area.x * image.width)
-  const top = Math.floor(area.y * image.height)
-  const right = Math.min(image.width, Math.ceil((area.x + area.width) * image.width))
-  const bottom = Math.min(image.height, Math.ceil((area.y + area.height) * image.height))
+function averageTile(image, left, top, right, bottom) {
   const colors = [0, 0, 0]
   const count = (right - left) * (bottom - top)
   for (let y = top; y < bottom; y++) {
@@ -61,6 +57,28 @@ function obscureRegion(image, area) {
   }
 }
 
+function mosaicRegion(image, area) {
+  const left = Math.floor(area.x * image.width)
+  const top = Math.floor(area.y * image.height)
+  const width = Math.min(image.width, Math.ceil((area.x + area.width) * image.width)) - left
+  const height = Math.min(image.height, Math.ceil((area.y + area.height) * image.height)) - top
+  const longestSide = Math.max(width, height)
+  const tileSize = Math.min(Math.ceil(longestSide / 2), Math.max(12, Math.ceil(longestSide / 6)))
+  const columns = Math.ceil(width / tileSize)
+  const rows = Math.ceil(height / tileSize)
+
+  // Distribute the tiles evenly so thin strips at the edges do not preserve extra detail.
+  for (let row = 0; row < rows; row++) {
+    const tileTop = top + Math.floor(row * height / rows)
+    const tileBottom = top + Math.floor((row + 1) * height / rows)
+    for (let column = 0; column < columns; column++) {
+      const tileLeft = left + Math.floor(column * width / columns)
+      const tileRight = left + Math.floor((column + 1) * width / columns)
+      averageTile(image, tileLeft, tileTop, tileRight, tileBottom)
+    }
+  }
+}
+
 export async function moderatePhoto(reference, areas) {
   const original = await photoBytes(reference)
   let image
@@ -69,7 +87,6 @@ export async function moderatePhoto(reference, areas) {
   } catch {
     check(false, 'Foto asli tidak dapat diproses.', 422)
   }
-  // A full-region box blur discards all spatial detail within each selected area.
-  for (const area of areas) obscureRegion(image, area)
+  for (const area of areas) mosaicRegion(image, area)
   return jpeg.encode(image, 86).data
 }
