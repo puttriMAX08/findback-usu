@@ -9,7 +9,6 @@ import { Login, Register } from './pages/Auth'
 import { Profile, Notifications } from './pages/Profile'
 import Report from './pages/Report'
 import { Claim, Chat } from './pages/Claim'
-import ChatCenter from './pages/ChatCenter'
 import Handover from './pages/Handover'
 import { Staff, Admin } from './pages/Dashboard'
 
@@ -29,7 +28,6 @@ export default function App() {
           <Route path="/masuk" element={<Login {...p} />} />
           <Route path="/daftar" element={<Register {...p} />} />
           <Route path="/profil" element={<Profile {...p} />} />
-          <Route path="/chat" element={<ChatCenter {...p} />} />
           <Route path="/notifikasi" element={<Notifications {...p} />} />
           <Route path="/lapor/:type" element={<Report key={location.key} {...p} />} />
           <Route path="/laporan/:id/edit" element={<Report key={location.key} {...p} />} />

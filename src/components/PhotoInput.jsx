@@ -1,12 +1,10 @@
 import { useState } from 'react'
 
-export default function PhotoInput({label,preview,onChange}) {
+export default function PhotoInput({label,onChange}) {
   const [error,setError]=useState('')
-  const [localPreview,setLocalPreview]=useState('')
-  const shown = localPreview || preview || ''
   return <label>{label}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e=>{
     const input=e.currentTarget,file=input.files[0]
-    input.setCustomValidity('');setError('');setLocalPreview('');onChange(undefined)
+    input.setCustomValidity('');setError('');onChange(undefined)
     if(!file)return
     input.setCustomValidity('Foto sedang diproses.')
     try {
@@ -18,7 +16,7 @@ export default function PhotoInput({label,preview,onChange}) {
       ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close()
       const photo=canvas.toDataURL('image/jpeg',0.62)
       if(photo.length>180000)throw Error('Gunakan foto yang lebih kecil.')
-      if(input.files[0]===file){setLocalPreview(photo);onChange(photo);input.setCustomValidity('')}
+      if(input.files[0]===file){onChange(photo);input.setCustomValidity('')}
     } catch(e){if(input.files[0]===file){const message=e.message || 'Foto tidak dapat dibaca.';setError(message);input.setCustomValidity(message)}}
-  }}/>{error && <small role="alert">{error}</small>}{shown && <img className="upload-preview" src={shown} alt="Pratinjau foto"/>}</label>
+  }}/>{error && <small role="alert">{error}</small>}</label>
 }
