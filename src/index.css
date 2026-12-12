@@ -163,6 +163,8 @@ h1,h2{letter-spacing:-.035em}
 .cta-icon svg,.card-foot svg{stroke-width:1.7}
 .compact-action input{min-width:0}
 .compact-action button{flex:none}
+.storage-location{flex:1;min-width:0}
+.storage-location input{margin-top:6px}
 .account-line,.record-link{justify-content:space-between;padding:12px 0}
 .record-link b{flex:1}
 .record-link small{color:var(--muted);overflow-wrap:anywhere}
