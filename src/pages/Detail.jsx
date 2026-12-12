@@ -4,7 +4,40 @@ import { MapPin,Calendar,Lock } from 'lucide-react'
 import { ItemArt } from '../components/ItemCard'
 import ReportActions from '../components/ReportActions'
 
-export default function Detail({items,role,act,staffOptions}) {
+function StorageLocationForm({ id, locations, act }) {
+  const [selection, setSelection] = useState('')
+  const [saving, setSaving] = useState(false)
+  const other = selection === 'lain'
+
+  async function save(event) {
+    event.preventDefault()
+    if (saving) return
+    const fields = new FormData(event.currentTarget)
+    const location = other ? fields.get('customLocation').trim() : selection
+    if (!location) return
+
+    setSaving(true)
+    try {
+      if (await act(id, 'storage', { location })) setSelection('')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <form className="compact-action" onSubmit={save}>
+    <div className="storage-location">
+      <select aria-label="Lokasi penyimpanan baru" required value={selection} disabled={saving} onChange={event => setSelection(event.target.value)}>
+        <option value="" disabled>Pilih lokasi penyimpanan</option>
+        {locations.map(location => <option key={location}>{location}</option>)}
+        <option value="lain">Lokasi lain</option>
+      </select>
+      {other && <input name="customLocation" aria-label="Nama lokasi penyimpanan" placeholder="Masukkan nama lokasi" required maxLength={160} pattern=".*\S.*" disabled={saving}/>}
+    </div>
+    <button className="btn alt sm" disabled={saving}>Simpan lokasi</button>
+  </form>
+}
+
+export default function Detail({items,role,act,staffOptions,catalog}) {
   const {id}=useParams(), it=items.find(i=>i.id==id)
   const [confirmFound,setConfirmFound]=useState(false)
   const [busyFound,setBusyFound]=useState(false)
@@ -22,7 +55,7 @@ export default function Detail({items,role,act,staffOptions}) {
       {it.keeper && <p>Penyimpan tercatat · {it.keeper}</p>}{it.target && <p>Tujuan penitipan · {it.target}</p>}
       {it.service && <p>Layanan kampus · {it.service}</p>}
       {it.storage && <p>Lokasi inventaris · {it.storage}</p>}
-      {role==='staff' && it.holds && !it.inArchive && <form className="compact-action" onSubmit={e=>{e.preventDefault();act(id,'storage',{location:new FormData(e.currentTarget).get('location')})}}><input name="location" required placeholder="Lokasi penyimpanan" aria-label="Lokasi penyimpanan baru"/><button className="btn alt sm">Simpan lokasi</button></form>}
+      {role==='staff' && it.holds && !it.inArchive && <StorageLocationForm key={it.id} id={it.id} locations={catalog.storageLocations} act={act}/>}
       {it.deposit && <><p>Tunjukkan kode penitipan ini saat menyerahkan barang.</p><div className="code">{it.deposit}</div></>}
       {it.secret && <details><summary>Ciri khusus untuk verifikasi</summary><p>{it.secret}</p></details>}
       {it.type==='hilang' && it.owner==='saya' && !it.cancelled && it.status!=='Sudah ditemukan' && (

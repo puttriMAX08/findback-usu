@@ -7,6 +7,11 @@ import { AREA, LOKASI_PRESET, inArea } from '../config/locations.js'
 const recommendationScore = 40
 export const matchNoticeScore = 60
 export const matchKey = (lost, found) => `${lost}:${found}`
+const storageLocations = [
+  ...Object.values(services).map(service => service.location),
+  'Ruang administrasi Fasilkom-TI',
+  'Meja layanan perpustakaan Fasilkom-TI',
+]
 
 export function createReportQueries({ accounts, items, notices, directChats = [] }) {
   function status(i) {
@@ -78,6 +83,7 @@ export function createReportQueries({ accounts, items, notices, directChats = []
     const catalog = {
       categories: CATS,
       locations: LOKASI_PRESET,
+      storageLocations,
       areas: AREA.map(({id, label}) => ({id, label})),
       today,
       futureReportDateError,
