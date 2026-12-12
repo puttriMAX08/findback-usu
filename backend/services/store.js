@@ -1,157 +1,24 @@
-import { services, personal, inArchive, matching, updateDeadlines, hasTransaction } from './lifecycle.js'
-import { randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
-import { seed } from './seed.js'
-import { CATS } from '../src/data/categories.js'
-import { futureReportDateError, parseReportDate, reportToday } from '../src/data/reportDate.js'
+import { randomUUID } from 'node:crypto'
+import { createMemoryState } from '../config/memory.js'
+import { reportFields, image } from '../schema/report.js'
+import { allow, check, field } from '../utils/validation.js'
+import { digits, timestamp } from '../utils/transaction.js'
+import { createAccountsService } from './accounts.js'
+import { services, personal, inArchive, updateDeadlines, hasTransaction } from './lifecycle.js'
+import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
 
-const initialAccounts = [
-  { id: 'ari', name: 'Ari', role: 'user', nim: '241401001' },
-  { id: 'nia', name: 'Nia', role: 'user', nim: '241401002' },
-  { id: 'bima', name: 'Bima', role: 'user', nim: '241401003' },
-  { id: 'satpam', name: 'Satpam Fasilkom-TI', role: 'staff' },
-  { id: 'kebersihan', name: 'Petugas Kebersihan', role: 'staff' },
-  { id: 'admin', name: 'Admin kampus', role: 'admin' },
-]
-function check(condition, message, status = 409) {
-  if (!condition) throw Object.assign(new Error(message), { status })
-}
-const allow = condition => check(condition, 'Akun ini tidak berwenang untuk tindakan tersebut.', 403)
-function field(value, label, max = 1000) {
-  check(typeof value === 'string' && value.trim().length > 0 && value.trim().length <= max, 'Periksa isian ' + label + '.', 400)
-  return value.trim()
-}
-const timestamp = () => new Date().toLocaleString('id-ID', {timeZone:'Asia/Jakarta'}) + ' WIB'
 const APPEAL_WINDOW_MS = 2 * 60_000 // Durasi singkat khusus simulasi kelas.
-const digits = () => String(randomInt(100000, 1000000))
-const publicUser = ({id,name,role}) => ({id,name,role})
 const limitedFields = ['loc', 'desc']
-const recommendationScore = 40
-const matchNoticeScore = 60
 
-function image(value) {
-  if(!value)return undefined
-  check(typeof value==='string' && value.length<=180000 && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(value),'Lampiran JPEG tidak valid atau terlalu besar.',400)
-  return value
-}
-
-const reportFields = {
-  name:['nama barang', value=>field(value,'nama barang',120)],
-  cat:['kategori', value=>{check(CATS.includes(value),'Kategori belum sesuai.',400);return value}],
-  color:['warna', value=>field(value,'warna',80)],
-  loc:['lokasi', value=>field(value,'lokasi',160)],
-  date:['tanggal', value=>{
-    check(parseReportDate(value),'Masukkan tanggal kehilangan atau penemuan barang yang valid.',400)
-    check(value<=reportToday(),futureReportDateError,400)
-    return value
-  }],
-  desc:['deskripsi publik', value=>value?field(value,'deskripsi'):''],
-  secret:['ciri khusus rahasia', (value,type)=>type==='temuan' || value?field(value,'ciri khusus rahasia'):''],
-  photo:['foto', image],
-}
-
-export function createStore() {
-  const accounts = new Map(initialAccounts.map(u => [u.id, {
-    ...u, email: u.id + '@findback.test', hash: scryptSync('Kampus-' + u.id + '-26', u.id, 32),
-    active: u.id !== 'kebersihan',
-  }]))
-  const sessions = new Map()
-  const notices = []
-  const notifiedMatches = new Set()
-  const submissions = new Map()
-  const items = structuredClone(seed).map(raw => {
-    const found = raw.type === 'temuan', pending = raw.id === 5
-    const author = raw.id === 2 ? 'nia' : raw.id === 4 ? 'bima' : 'ari'
-    const custodian = found ? raw.id === 1 ? 'satpam' : author : null
-    const {owner, code, holder, keeper, ...fields} = raw
-    return {...fields, complaints:[], lastActivity:Date.now(), author, custodian, target:pending?'kebersihan':null, deposit:pending?digits():null, secret:({1:'Ada kartu perpustakaan dan sobekan tiket biru di saku dalam.',3:'Huruf A tergores di belakang kepala kunci.',5:'Selubung kartu bertanda bintang kecil.'})[raw.id] || '', claims:[], returned:raw.status==='Dikembalikan', arbitration:false, archived:false}
-  })
-  let sequence = items.length
+export function createStore(state = createMemoryState()) {
+  const { accounts, items, notices, notifiedMatches, submissions } = state
+  const { editMode, matchesFor, snapshot, search } = createReportQueries(state)
   const notify = (id,item,text,matchKey) => { if(id) notices.unshift({id,item:item.id,text,time:timestamp(),matchKey}) }
   const record = (item,text) => {
     item.lastActivity=Date.now()
     item.log.push(timestamp()+' — '+text)
   }
   const sweep=()=>updateDeadlines(items,notify,record)
-  const user = token => accounts.get(sessions.get(token))
-  function session(u) {
-    check(u?.active, 'Akun petugas menunggu persetujuan admin.', 403)
-    const token = randomUUID()
-    sessions.set(token,u.id)
-    return {token,user:publicUser(u)}
-  }
-  function auth(action,b) {
-    if(action === 'register') {
-      const name=field(b.name,'nama',80), email=field(b.email,'email',120).toLowerCase(), nim=field(b.nim,'NIM',32)
-      const password=field(b.password,'kata sandi',128)
-      check(password.length>=8 && /^\S+@\S+\.\S+$/.test(email) && /^\d+$/.test(nim),'Email, NIM, atau kata sandi tidak valid.',400)
-      check(![...accounts.values()].some(u=>u.email===email || u.nim===nim),'Email atau NIM sudah digunakan.')
-      const id=randomUUID()
-      const u={id,name,email,nim,role:'user',active:true,hash:scryptSync(password,id,32)}
-      accounts.set(id,u)
-      return session(u)
-    }
-    const login=field(b.login,'NIM atau email',120).toLowerCase(), password=field(b.password,'kata sandi',128)
-    const account=[...accounts.values()].find(u=>u.email===login || u.nim===login)
-    check(account?.hash && timingSafeEqual(account.hash,scryptSync(password,account.id,32)), 'NIM/email atau kata sandi salah.',401)
-    return session(account)
-  }
-  function status(i) {
-    if(i.cancelled)return 'Laporan dibatalkan'
-    if(i.inactive)return 'Diarsipkan karena tidak aktif'
-    if(i.returned) return i.type==='hilang'?'Sudah ditemukan':'Dikembalikan'
-    if(i.target) return 'Menunggu diserahkan'
-    if(i.claims.some(c=>c.state==='Disetujui')) return 'Klaim disetujui'
-    if(i.claims.some(c=>c.state==='Menunggu')) return i.arbitration?'Dalam mediasi':'Klaim diproses'
-    if(i.type==='hilang') return 'Dicari'
-    return accounts.get(i.custodian)?.role==='staff'?'Dititipkan ke petugas':'Disimpan penemu'
-  }
-  function canSeeReport(i,u) {
-    return !i.archived && (!i.cancelled || i.author===u?.id || u?.role==='admin')
-  }
-  function editMode(i,u) {
-    if(!personal(u) || i.author!==u.id || i.cancelled || i.returned)return null
-    const related=i.type==='hilang'?items.filter(found=>found.linkedLost===i.id && !found.archived && !inArchive(found)):[]
-    if([i,...related].some(item=>item.claims.some(c=>c.state==='Disetujui')))return null
-    if(i.target || i.claims.length || (i.custodian && i.custodian!==i.author) || hasTransaction(related,i))return 'limited'
-    return 'full'
-  }
-  function view(i,u) {
-    const me=u?.id, mine=i.author===me, holds=!i.cancelled && i.custodian===me
-    const mediator=u?.role==='admin' && (i.arbitration || i.complaints.some(c=>!c.result))
-    const reviewer=i.arbitration?mediator:holds
-    const involved=holds || mediator
-    const {id,type,name,cat,color,loc,date,desc,log,linkedLost,photo}=i
-    const related=type==='hilang'?items.filter(f=>f.linkedLost===id && canSeeReport(f,u)).map(f=>({id:f.id,name:f.name})):[]
-    const linked=items.find(l=>l.id===linkedLost)
-    const mode=editMode(i,u)
-    return {id,type,name,cat,color,loc,date,desc,log,linkedLost:linked && canSeeReport(linked,u)?linkedLost:undefined,photo,related,
-      cancelled:!!i.cancelled, editMode:mode, canCancelReport:mode==='full', reportVersion:mode?(i.reportVersion || 0):undefined,
-      editSecret:mode==='full'?i.secret:undefined,
-      inArchive:inArchive(i), inactive:!!i.inactive, service:services[i.target || i.custodian]?.name,
-      storage:holds || mediator ? i.storage || services[i.custodian]?.location : undefined,
-      canComplain:personal(u) && i.returned && i.type==='temuan' && !i.complaints.some(c=>c.actor===me),
-      complaints:i.complaints.filter(c=>c.actor===me || u?.role==='admin').map(({id,text,result})=>({id,text,result})),
-      status:status(i),owner:mine?'saya':'',keeper:accounts.get(i.custodian)?.name,holder:i.custodian?(accounts.get(i.custodian).role==='staff'?'petugas':'penemu'):'',
-      target:accounts.get(i.target)?.name, deposit:mine?i.deposit:null, receive:!!me && i.target===me, holds, secret:involved?i.secret:undefined,
-      canClaim:personal(u) && !i.cancelled && !mine && !holds && !i.target && !i.returned && i.type==='temuan' && !i.claims.some(c=>c.actor===me || c.pickup),
-      canDeposit:holds && u?.role==='user' && !i.target && !i.returned && !i.claims.some(c=>c.state==='Disetujui'),
-      reviewer, arbitration:i.arbitration, handoverStarted:i.claims.some(c=>c.pickup), appealUntil:i.claims.some(c=>c.actor===me) ? i.claims.find(c=>c.state==='Disetujui')?.waitUntil : undefined, canArchive:u?.role==='admin' && !i.cancelled && !i.complaints.length && !hasTransaction(items,i) && !i.claims.length && !i.target && (i.type==='hilang' || i.returned),
-      claims:i.claims.filter(c=>involved || c.actor===me).map(c=>({
-        id:c.id, mine:c.actor===me,state:c.state,waitUntil:c.waitUntil,version:c.version,attachment:c.attachment,evidence:c.evidence,reason:c.reason,appeal:c.appeal,
-        messages:c.messages, pickup:!!c.pickup, locked:c.pickup?.attempts>=5, code:c.actor===me?c.pickup?.code:undefined
-      }))}
-  }
-  function matchesFor(report) {
-    const foundReport=report.type==='temuan'
-    const matches=[]
-    for(const candidate of items){
-      const lost=foundReport?candidate:report, found=foundReport?report:candidate
-      const result=matching(lost,found)
-      if(result && result.score>=recommendationScore)matches.push({lost,found,...result})
-    }
-    return matches
-  }
-  const matchKey = (lost, found) => `${lost}:${found}`
   function notifyMatches(report) {
     for(const {lost,found,score} of matchesFor(report)){
       const key=matchKey(lost.id,found.id)
@@ -159,17 +26,6 @@ export function createStore() {
       notifiedMatches.add(key)
       notify(lost.author,found,'Ada kemungkinan cocok untuk '+lost.name+'.',key)
     }
-  }
-  function snapshot(u) {
-    sweep()
-    const matches=personal(u) ? items.filter(i=>i.author===u.id && i.type==='hilang')
-      .flatMap(matchesFor)
-      .map(({lost,found,score,reasons})=>({lost:lost.id,found:found.id,score,reasons}))
-      .sort((a,b)=>b.score-a.score || b.found-a.found || a.lost-b.lost) : []
-    const activeMatchNotices=new Set(matches.filter(m=>m.score>=matchNoticeScore).map(m=>matchKey(m.lost,m.found)))
-    return {matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:items.filter(i=>canSeeReport(i,u)).map(i=>view(i,u)),accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
-      notices:notices.filter(n=>n.id===u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
-        .map(({matchKey,...notice})=>notice)}
   }
   function create(u,b) {
     sweep()
@@ -183,7 +39,7 @@ export function createStore() {
     if(target)check(accounts.get(target)?.role==='staff' && accounts.get(target).active,'Petugas belum aktif.')
     const linkedLost=b.linkedLost ? items.find(entry=>entry.id===Number(b.linkedLost) && entry.type==='hilang' && !inArchive(entry) && !entry.archived) : null
     check(!b.linkedLost || (found && linkedLost),'Laporan kehilangan terkait tidak tersedia.',400)
-    const i={...fields,complaints:[],storage:found && u.role==='staff'?services[u.id]?.location:null,linkedLost:linkedLost?.id,id:++sequence,type,author:u.id,custodian:found?u.id:null,target,deposit:target?digits():null,arbitration:false,returned:false,archived:false,claims:[],log:[]}
+    const i={...fields,complaints:[],storage:found && u.role==='staff'?services[u.id]?.location:null,linkedLost:linkedLost?.id,id:++state.sequence,type,author:u.id,custodian:found?u.id:null,target,deposit:target?digits():null,arbitration:false,returned:false,archived:false,claims:[],log:[]}
     items.unshift(i);record(i,'Laporan dibuat');
     notifyMatches(i)
     if(linkedLost){record(linkedLost,'Laporan temuan terkait ditambahkan');linkedLost.reminded=0}
@@ -326,7 +182,18 @@ export function createStore() {
     }
     for(const recipient of new Set([c.actor,i.author,i.custodian]))notify(recipient,i,'Serah terima selesai.')
   }
-  return {auth,user,snapshot,create,act,logout:token=>sessions.delete(token),activate(u,id){
-    allow(u.role==='admin');const a=accounts.get(id);check(a?.role==='staff','Akun petugas tidak ditemukan.',404);a.active=true
-  }}
+
+  return {
+    ...createAccountsService(state),
+    create,
+    act,
+    snapshot(actor) {
+      sweep()
+      return snapshot(actor)
+    },
+    search(actor, filters) {
+      sweep()
+      return search(actor, filters)
+    },
+  }
 }

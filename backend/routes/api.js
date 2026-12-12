@@ -1,0 +1,21 @@
+import { Router } from 'express'
+import { createPrivateControllers, createPublicControllers } from '../controllers/api.js'
+
+export function createPublicRoutes(store) {
+  const routes = Router()
+  const controller = createPublicControllers(store)
+  routes.get('/state', controller.state)
+  routes.get('/items', controller.search)
+  routes.post('/sessions/:mode', controller.session)
+  return routes
+}
+
+export function createPrivateRoutes(store) {
+  const routes = Router()
+  const controller = createPrivateControllers(store)
+  routes.delete('/session', controller.logout)
+  routes.post('/items', controller.create)
+  routes.post('/items/:id/:action', controller.act)
+  routes.post('/staff/:id/activate', controller.activate)
+  return routes
+}

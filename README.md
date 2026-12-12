@@ -1,10 +1,20 @@
 # FindBack Fasilkom-TI
 
-Prototipe barang hilang dan temuan kampus. React dan Express berjalan dalam satu proses lokal. Setiap proses memulai enam laporan contoh dan akun demo baru. Seluruh perubahan tersimpan di RAM selama proses berjalan.
+Prototipe barang hilang dan temuan kampus. React menyajikan antarmuka, sedangkan Express menangani autentikasi, pencarian, dan transaksi. Setiap proses server memulai enam laporan contoh dan akun demo baru. Seluruh perubahan tersimpan di RAM selama proses berjalan.
 
 ## Menjalankan demo
 
-Gunakan Node.js 20 atau lebih baru. Jalankan `npm install` setelah mengunduh proyek, lalu `npm run dev`. Buka alamat lokal yang ditampilkan Vite. Untuk mencoba hasil build, jalankan `npm run build` lalu `npm start` dan buka http://127.0.0.1:3000. Gunakan satu proses untuk seluruh peserta simulasi agar mereka berbagi data yang sama.
+Gunakan Node.js 20.12 atau lebih baru. Jalankan `npm install` setelah mengunduh proyek, lalu `npm run dev`. Buka alamat lokal yang ditampilkan Vite. Untuk mencoba hasil build, jalankan `npm run build` lalu `npm start` dan buka http://127.0.0.1:3000. Gunakan satu proses untuk seluruh peserta simulasi agar mereka berbagi data yang sama.
+
+## Struktur proyek
+
+| Folder | Isi |
+| --- | --- |
+| `backend/` | Aplikasi Express dengan konfigurasi, controller, middleware, rute, skema, layanan, dan utilitas |
+| `src/` | Aset ilustrasi, komponen React, konfigurasi API, hooks, dan halaman |
+| `public/foto/` | Foto barang dummy yang dirujuk oleh API |
+
+Skema awal PostgreSQL, daftar endpoint, dan langkah integrasi penyimpanan dijelaskan di [dokumentasi backend](backend/README.md).
 
 ## Akun untuk pengujian lokal
 

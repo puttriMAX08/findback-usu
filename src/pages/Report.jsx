@@ -2,13 +2,10 @@ import { useState } from 'react'
 import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom'
 import { Need } from '../components/Layout'
 import PhotoInput from '../components/PhotoInput'
-import { CATS } from '../data/categories'
-import { LOKASI_PRESET } from '../data/lokasi'
-import { futureReportDateError, reportToday } from '../data/reportDate'
 
-function splitLocation(loc) {
-  if (!loc) return { preset: LOKASI_PRESET[0], detail: '' }
-  const preset = LOKASI_PRESET.find(location => loc === location || loc.startsWith(location + ' - ')) || 'lain'
+function splitLocation(loc, locations) {
+  if (!loc) return { preset: locations[0], detail: '' }
+  const preset = locations.find(location => loc === location || loc.startsWith(location + ' - ')) || 'lain'
   return { preset, detail: preset === 'lain' ? loc : loc.slice(preset.length + 3) }
 }
 
@@ -22,7 +19,8 @@ export default function Report({ role, items, ...props }) {
   </Need>
 }
 
-function ReportForm({ role, item, items = [], type, create, act, staffOptions }) {
+function ReportForm({ role, item, items = [], type, create, act, staffOptions, catalog }) {
+  const { categories, locations, today, futureReportDateError } = catalog
   const found = type === 'temuan'
   const [original] = useState(item)
   const [query]=useSearchParams()
@@ -31,14 +29,14 @@ function ReportForm({ role, item, items = [], type, create, act, staffOptions })
   const source = original || linkedLostItem
   const fullEdit = !original || original.editMode === 'full'
   const [f, setF] = useState(() => ({
-    name: source?.name ?? '', cat: source?.cat ?? CATS[0], color: source?.color ?? '',
+    name: source?.name ?? '', cat: source?.cat ?? categories[0], color: source?.color ?? '',
     date: original?.date ?? '', desc: original?.desc ?? '', secret: original?.editSecret ?? '',
   }))
   const navigate = useNavigate()
   const [requestId]=useState(()=>original ? null : crypto.randomUUID())
   const [photo,setPhoto]=useState(), [removePhoto,setRemovePhoto]=useState(false)
-  const [titip,setTitip]=useState(false), [to,setTo]=useState('satpam')
-  const initialLoc = splitLocation(source?.loc)
+  const [titip,setTitip]=useState(false), [to,setTo]=useState(() => staffOptions[0]?.id || '')
+  const initialLoc = splitLocation(source?.loc, locations)
   const [lokPilih,setLokPilih]=useState(initialLoc.preset)
   const [lokDetail,setLokDetail]=useState(initialLoc.detail)
   const [done, setDone] = useState(null)
@@ -92,16 +90,16 @@ function ReportForm({ role, item, items = [], type, create, act, staffOptions })
           : (!original && linkedLostId && <p className="note">Terhubung ke laporan kehilangan #{linkedLostId}.</p>)}
         <fieldset><legend>Informasi barang</legend>
           <label>Nama barang<input required disabled={!fullEdit} value={f.name} onChange={set('name')}/></label>
-          <div className="field-pair"><label>Kategori<select disabled={!fullEdit} value={f.cat} onChange={set('cat')}>{CATS.map(c=><option key={c}>{c}</option>)}</select></label>
+          <div className="field-pair"><label>Kategori<select disabled={!fullEdit} value={f.cat} onChange={set('cat')}>{categories.map(c=><option key={c}>{c}</option>)}</select></label>
           <label>Warna<input required disabled={!fullEdit} value={f.color} onChange={set('color')}/></label></div>
           <label>Deskripsi publik<textarea rows="2" value={f.desc} onChange={set('desc')}/></label>
           {fullEdit && <PhotoInput label={original?.photo ? 'Ganti foto barang (opsional)' : 'Foto barang (opsional)'} onChange={setPhoto}/>}
           {fullEdit && original?.photo && !photo && <label className="inline"><input type="checkbox" checked={removePhoto} onChange={e=>setRemovePhoto(e.target.checked)}/>Hapus foto barang saat menyimpan</label>}
         </fieldset>
         <fieldset><legend>Tempat dan waktu</legend><div className="field-pair">
-          <label>{found?'Lokasi ditemukan':'Lokasi terakhir'}<select value={lokPilih} onChange={e=>setLokPilih(e.target.value)}>{LOKASI_PRESET.map(l=><option key={l}>{l}</option>)}<option value="lain">Lokasi lain</option></select></label>
+          <label>{found?'Lokasi ditemukan':'Lokasi terakhir'}<select value={lokPilih} onChange={e=>setLokPilih(e.target.value)}>{locations.map(l=><option key={l}>{l}</option>)}<option value="lain">Lokasi lain</option></select></label>
           <label>{found?'Tanggal ditemukan':'Perkiraan tanggal hilang'}
-            <input required disabled={!fullEdit} type="date" max={reportToday()} value={f.date}
+            <input required disabled={!fullEdit} type="date" max={today} value={f.date}
               onChange={e=>{e.currentTarget.setCustomValidity('');set('date')(e)}}
               onInvalid={e=>{if(e.currentTarget.validity.rangeOverflow)e.currentTarget.setCustomValidity(futureReportDateError)}}/>
           </label></div>

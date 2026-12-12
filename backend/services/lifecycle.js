@@ -1,5 +1,5 @@
-import { AREA, inArea } from '../src/data/lokasi.js'
-import { parseReportDate } from '../src/data/reportDate.js'
+import { AREA, inArea } from '../config/locations.js'
+import { parseReportDate } from '../utils/reportDate.js'
 
 const DAY = 86400000
 export const services = {

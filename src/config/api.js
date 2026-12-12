@@ -1,0 +1,24 @@
+const SESSION_KEY = 'findback-session'
+
+export function setSession(token) {
+  if (token) sessionStorage.setItem(SESSION_KEY, token)
+  else sessionStorage.removeItem(SESSION_KEY)
+}
+
+export async function request(path, { method = 'GET', body, signal } = {}) {
+  const token = sessionStorage.getItem(SESSION_KEY)
+  const headers = {}
+  if (token) headers.Authorization = 'Bearer ' + token
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+
+  const response = await fetch('/api' + path, {
+    method, headers, signal,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (response.status === 204) return null
+
+  const isJson = response.headers.get('content-type')?.includes('application/json')
+  const data = isJson ? await response.json() : null
+  if (!response.ok || !isJson) throw new Error(data?.error || 'Permintaan gagal.')
+  return data
+}

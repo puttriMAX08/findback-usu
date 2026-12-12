@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createStore } from './store.js'
-import { createApi } from './api.js'
-import { matching } from './lifecycle.js'
-import { futureReportDateError, reportToday } from '../src/data/reportDate.js'
+import { createStore } from '../services/store.js'
+import { createApi } from '../app.js'
+import { matching } from '../services/lifecycle.js'
+import { futureReportDateError, reportToday } from '../utils/reportDate.js'
 
 const credentials = id => ({login:id+'@findback.test',password:'Kampus-'+id+'-26'})
 function setup(){
@@ -182,12 +182,31 @@ test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
     const own=await (await call('/state','GET',null,token)).json()
     assert.equal(own.items.find(i=>i.id===3).claims.length,1)
     const pub=await (await call('/state')).json()
+    assert.ok(pub.catalog.categories.includes('Dompet'))
+    assert.ok(pub.catalog.locations.length > 0)
+    assert.ok(pub.catalog.areas.some(area => area.id === 'lab'))
+    assert.match(pub.catalog.today, /^\d{4}-\d{2}-\d{2}$/)
+    assert.ok(pub.items.every(item => item.dateLabel))
+    assert.equal(pub.catalog.areas[0].keys, undefined)
     assert.equal(pub.items.find(i=>i.id===3).claims.length,0)
+    const search = async (query, session) => {
+      const result = await call('/items?' + query, 'GET', null, session)
+      assert.equal(result.status, 200)
+      return result.json()
+    }
+    assert.deepEqual(await search('q=%20HONDA%20&type=temuan&cat=Kunci&area=parkiran&date=2026-11-29'), { ids: [3] })
+    assert.deepEqual(await search('q=HONDA&area=lab'), { ids: [] })
+    assert.deepEqual(await search('archive=true'), { ids: [6] })
+    assert.deepEqual(await search('q=Honda', token), { ids: [3] })
     assert.equal((await call('/items/3/edit-report','POST',{version:0,loc:'Lab'},token)).status,403)
     assert.equal((await call('/items/2/edit-report','POST',{version:0,loc:'Lab'},token)).status,204)
     assert.equal((await (await call('/state')).json()).items.find(i=>i.id===2).loc,'Lab')
     assert.equal((await call('/items/2/cancel-report','POST',{},token)).status,204)
     assert.equal((await (await call('/state')).json()).items.some(i=>i.id===2),false)
+    assert.deepEqual(await search('q=Dompet%20cokelat&archive=true', token), { ids: [] })
+    assert.equal((await call('/session', 'DELETE', null, token)).status, 204)
+    const signedOut = await (await call('/state', 'GET', null, token)).json()
+    assert.equal(signedOut.user, null)
   }finally{server.closeAllConnections();server.close()}
 })
 
