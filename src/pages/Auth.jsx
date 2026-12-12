@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, Eye, EyeOff } from 'lucide-react'
-import { Artwork } from '../components/Artwork'
+import { Artwork } from '../assets/Artwork'
 
 function AccessPage({ login, register = false }) {
   const navigate = useNavigate()

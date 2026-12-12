@@ -1,0 +1,101 @@
+import { services, personal, inArchive, matching, hasTransaction } from './lifecycle.js'
+import { publicUser } from './accounts.js'
+import { CATS } from '../config/categories.js'
+import { dateLabel, reportToday, futureReportDateError } from '../utils/reportDate.js'
+import { AREA, LOKASI_PRESET, inArea } from '../config/locations.js'
+
+const recommendationScore = 40
+export const matchNoticeScore = 60
+export const matchKey = (lost, found) => `${lost}:${found}`
+
+export function createReportQueries({ accounts, items, notices }) {
+  function status(i) {
+    if(i.cancelled)return 'Laporan dibatalkan'
+    if(i.inactive)return 'Diarsipkan karena tidak aktif'
+    if(i.returned) return i.type==='hilang'?'Sudah ditemukan':'Dikembalikan'
+    if(i.target) return 'Menunggu diserahkan'
+    if(i.claims.some(c=>c.state==='Disetujui')) return 'Klaim disetujui'
+    if(i.claims.some(c=>c.state==='Menunggu')) return i.arbitration?'Dalam mediasi':'Klaim diproses'
+    if(i.type==='hilang') return 'Dicari'
+    return accounts.get(i.custodian)?.role==='staff'?'Dititipkan ke petugas':'Disimpan penemu'
+  }
+  function canSeeReport(i,u) {
+    return !i.archived && (!i.cancelled || i.author===u?.id || u?.role==='admin')
+  }
+  function editMode(i,u) {
+    if(!personal(u) || i.author!==u.id || i.cancelled || i.returned)return null
+    const related=i.type==='hilang'?items.filter(found=>found.linkedLost===i.id && !found.archived && !inArchive(found)):[]
+    if([i,...related].some(item=>item.claims.some(c=>c.state==='Disetujui')))return null
+    if(i.target || i.claims.length || (i.custodian && i.custodian!==i.author) || hasTransaction(related,i))return 'limited'
+    return 'full'
+  }
+  function view(i,u,today) {
+    const me=u?.id, mine=i.author===me, holds=!i.cancelled && i.custodian===me
+    const mediator=u?.role==='admin' && (i.arbitration || i.complaints.some(c=>!c.result))
+    const reviewer=i.arbitration?mediator:holds
+    const involved=holds || mediator
+    const {id,type,name,cat,color,loc,date,desc,log,linkedLost,photo}=i
+    const related=type==='hilang'?items.filter(f=>f.linkedLost===id && canSeeReport(f,u)).map(f=>({id:f.id,name:f.name})):[]
+    const linked=items.find(l=>l.id===linkedLost)
+    const mode=editMode(i,u)
+    return {id,type,name,cat,color,loc,date,dateLabel:dateLabel(date,today),desc,log,linkedLost:linked && canSeeReport(linked,u)?linkedLost:undefined,photo,related,
+      cancelled:!!i.cancelled, editMode:mode, canCancelReport:mode==='full', reportVersion:mode?(i.reportVersion || 0):undefined,
+      editSecret:mode==='full'?i.secret:undefined,
+      inArchive:inArchive(i), inactive:!!i.inactive, service:services[i.target || i.custodian]?.name,
+      storage:holds || mediator ? i.storage || services[i.custodian]?.location : undefined,
+      canComplain:personal(u) && i.returned && i.type==='temuan' && !i.complaints.some(c=>c.actor===me),
+      complaints:i.complaints.filter(c=>c.actor===me || u?.role==='admin').map(({id,text,result})=>({id,text,result})),
+      status:status(i),owner:mine?'saya':'',keeper:accounts.get(i.custodian)?.name,holder:i.custodian?(accounts.get(i.custodian).role==='staff'?'petugas':'penemu'):'',
+      target:accounts.get(i.target)?.name, deposit:mine?i.deposit:null, receive:!!me && i.target===me, holds, secret:involved?i.secret:undefined,
+      canClaim:personal(u) && !i.cancelled && !mine && !holds && !i.target && !i.returned && i.type==='temuan' && !i.claims.some(c=>c.actor===me || c.pickup),
+      canDeposit:holds && u?.role==='user' && !i.target && !i.returned && !i.claims.some(c=>c.state==='Disetujui'),
+      reviewer, arbitration:i.arbitration, handoverStarted:i.claims.some(c=>c.pickup), appealUntil:i.claims.some(c=>c.actor===me) ? i.claims.find(c=>c.state==='Disetujui')?.waitUntil : undefined, canArchive:u?.role==='admin' && !i.cancelled && !i.complaints.length && !hasTransaction(items,i) && !i.claims.length && !i.target && (i.type==='hilang' || i.returned),
+      claims:i.claims.filter(c=>involved || c.actor===me).map(c=>({
+        id:c.id, mine:c.actor===me,state:c.state,waitUntil:c.waitUntil,version:c.version,attachment:c.attachment,evidence:c.evidence,reason:c.reason,appeal:c.appeal,
+        messages:c.messages, pickup:!!c.pickup, locked:c.pickup?.attempts>=5, code:c.actor===me?c.pickup?.code:undefined
+      }))}
+  }
+  function matchesFor(report) {
+    const foundReport=report.type==='temuan'
+    const matches=[]
+    for(const candidate of items){
+      const lost=foundReport?candidate:report, found=foundReport?report:candidate
+      const result=matching(lost,found)
+      if(result && result.score>=recommendationScore)matches.push({lost,found,...result})
+    }
+    return matches
+  }
+  function snapshot(u) {
+    const matches=personal(u) ? items.filter(i=>i.author===u.id && i.type==='hilang')
+      .flatMap(matchesFor)
+      .map(({lost,found,score,reasons})=>({lost:lost.id,found:found.id,score,reasons}))
+      .sort((a,b)=>b.score-a.score || b.found-a.found || a.lost-b.lost) : []
+    const activeMatchNotices=new Set(matches.filter(m=>m.score>=matchNoticeScore).map(m=>matchKey(m.lost,m.found)))
+    const today = reportToday()
+    const catalog = {
+      categories: CATS,
+      locations: LOKASI_PRESET,
+      areas: AREA.map(({id, label}) => ({id, label})),
+      today,
+      futureReportDateError,
+    }
+    return {catalog,matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:items.filter(i=>canSeeReport(i,u)).map(i=>view(i,u,today)),accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
+      notices:notices.filter(n=>n.id===u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
+        .map(({matchKey,...notice})=>notice)}
+  }
+
+  function search(u, filters) {
+    const query = typeof filters.q === 'string' ? filters.q.trim().toLowerCase() : ''
+    const archive = filters.archive === 'true'
+    return items
+      .filter(i => canSeeReport(i, u) && !i.cancelled && inArchive(i) === archive &&
+        (!filters.type || i.type === filters.type) &&
+        (!filters.cat || i.cat === filters.cat) &&
+        (!filters.date || i.date === filters.date) &&
+        (!filters.area || inArea(i.loc, filters.area)) &&
+        (i.name + ' ' + i.loc).toLowerCase().includes(query))
+      .map(i => i.id)
+  }
+
+  return { editMode, matchesFor, snapshot, search }
+}

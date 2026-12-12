@@ -1,0 +1,37 @@
+export function createPublicControllers(store) {
+  return {
+    async state(req, res) {
+      res.json(await store.snapshot(req.actor))
+    },
+    async search(req, res) {
+      res.json({ ids: await store.search(req.actor, req.query) })
+    },
+    async session(req, res) {
+      const { mode } = req.params
+      if (mode !== 'login' && mode !== 'register') {
+        return res.status(404).json({ error: 'Endpoint tidak ditemukan.' })
+      }
+      res.json(await store.auth(mode, req.body || {}))
+    },
+  }
+}
+
+export function createPrivateControllers(store) {
+  return {
+    async logout(req, res) {
+      await store.logout(req.token)
+      res.sendStatus(204)
+    },
+    async create(req, res) {
+      res.status(201).json(await store.create(req.actor, req.body || {}))
+    },
+    async act(req, res) {
+      await store.act(req.actor, req.params.id, req.params.action, req.body || {})
+      res.sendStatus(204)
+    },
+    async activate(req, res) {
+      await store.activate(req.actor, req.params.id)
+      res.sendStatus(204)
+    },
+  }
+}

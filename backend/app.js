@@ -1,0 +1,32 @@
+import express from 'express'
+import { fileURLToPath } from 'node:url'
+import { loadActor, requireActor } from './middleware/session.js'
+import { handleError, notFound } from './middleware/errors.js'
+import { createPublicRoutes, createPrivateRoutes } from './routes/api.js'
+import { createStore } from './services/store.js'
+
+export function createApi(store = createStore()) {
+  const api = express()
+  api.disable('x-powered-by')
+  api.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store')
+    next()
+  })
+  api.use(express.json({ limit: '220kb' }))
+  api.use(loadActor(store))
+  api.use(createPublicRoutes(store))
+  api.use(requireActor, createPrivateRoutes(store))
+  api.use(notFound)
+  api.use(handleError)
+  return api
+}
+
+export function createApp(store) {
+  const app = express()
+  const dist = fileURLToPath(new URL('../dist/', import.meta.url))
+  app.disable('x-powered-by')
+  app.use('/api', createApi(store))
+  app.use(express.static(dist))
+  app.get('/{*path}', (req, res) => res.sendFile('index.html', { root: dist }))
+  return app
+}

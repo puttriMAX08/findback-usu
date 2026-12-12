@@ -1,0 +1,65 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { request, setSession } from '../config/api'
+
+const connectionError = 'Server belum terhubung. Mencoba kembali.'
+
+export function useBackend() {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const revision = useRef(0)
+
+  const refresh = useCallback(async () => {
+    const current = ++revision.current
+    try {
+      const result = await request('/state')
+      if (current !== revision.current) return
+      setData(result)
+      setError(previous => previous === connectionError ? '' : previous)
+    } catch {
+      if (current === revision.current) setError(previous => previous || connectionError)
+    }
+  }, [])
+
+  useEffect(() => {
+    refresh()
+    const timer = setInterval(refresh, 4000)
+    return () => {
+      clearInterval(timer)
+      revision.current++
+    }
+  }, [refresh])
+
+  async function mutate(operation) {
+    setError('')
+    try {
+      const result = await operation()
+      await refresh()
+      return result ?? true
+    } catch (error) {
+      setError(error.message)
+      await refresh()
+      return false
+    }
+  }
+
+  const login = (mode, body) => mutate(async () => {
+    const result = await request('/sessions/' + mode, { method: 'POST', body })
+    setSession(result.token)
+    return result.user
+  })
+  const logout = () => mutate(async () => {
+    await request('/session', { method: 'DELETE' })
+    setSession(null)
+  })
+
+  return {
+    ...data,
+    items: data?.items || [],
+    role: data?.user?.role,
+    ready: Boolean(data),
+    error, setError, login, logout,
+    create: body => mutate(() => request('/items', { method: 'POST', body })),
+    act: (id, action, body = {}) => mutate(() => request('/items/' + id + '/' + action, { method: 'POST', body })),
+    activate: id => mutate(() => request('/staff/' + id + '/activate', { method: 'POST' })),
+  }
+}
