@@ -1,4 +1,4 @@
-import { services, personal, inArchive, matching, hasTransaction } from './lifecycle.js'
+import { services, personal, inArchive, matching, hasTransaction, canReadClaimChat } from './lifecycle.js'
 import { publicUser } from './accounts.js'
 import { CATS } from '../config/categories.js'
 import { dateLabel, reportToday, futureReportDateError } from '../utils/reportDate.js'
@@ -59,8 +59,8 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       reviewer, arbitration:i.arbitration, handoverStarted:i.claims.some(c=>c.pickup), appealUntil:i.claims.some(c=>c.actor===me) ? i.claims.find(c=>c.state==='Disetujui')?.waitUntil : undefined, canArchive:u?.role==='admin' && !i.cancelled && !i.complaints.length && !hasTransaction(items,i) && !i.claims.length && !i.target && (i.type==='hilang' || i.returned),
       claims:i.claims.filter(c=>involved || c.actor===me).map(c=>({
         id:c.id, mine:c.actor===me,state:c.state,waitUntil:c.waitUntil,version:c.version,attachment:c.attachment,evidence:c.evidence,reason:c.reason,appeal:c.appeal,
-        unread:me ? c.messages.slice(c.lastRead?.[me] ?? 0).filter(m=>m.actor!==me).length : 0,
-        messages:c.messages.map(({by,text,time})=>({by,text,time})), pickup:!!c.pickup, locked:c.pickup?.attempts>=5, code:c.actor===me?c.pickup?.code:undefined
+        unread:me ? c.messages.slice(c.lastRead?.[me] ?? 0).filter(m=>(m.actor ?? m.sender)!==me).length : 0,
+        messages:c.messages.map(({id,by,text,time,image})=>({id,by,text,time,hasImage:image && canReadClaimChat(u,i,c)?true:undefined})), pickup:!!c.pickup, locked:c.pickup?.attempts>=5, code:c.actor===me?c.pickup?.code:undefined
       }))}
   }
   function matchesFor(report) {

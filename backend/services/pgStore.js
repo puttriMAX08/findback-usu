@@ -2,10 +2,11 @@ import { createHash, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto
 import pg from 'pg'
 import { readServerConfig } from '../config/env.js'
 import { reportFields, image } from '../schema/report.js'
+import { chatImage } from '../schema/chatImage.js'
 import { allow, check, field } from '../utils/validation.js'
 import { digits } from '../utils/transaction.js'
 import { publicUser } from './accounts.js'
-import { services, personal, inArchive, hasTransaction, matching } from './lifecycle.js'
+import { services, personal, inArchive, hasTransaction, matching, canReadClaimChat } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
 
 const APPEAL_WINDOW_MS = 2 * 60_000
@@ -83,7 +84,7 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
         FROM claims
         ORDER BY waiting_since ASC, id ASC
       `),
-      db.query('SELECT id, claim_id, author_id, author_label, message, sent_at FROM claim_messages ORDER BY id ASC'),
+      db.query('SELECT id, claim_id, author_id, author_label, message, sent_at, (image_bytes IS NOT NULL) AS has_image FROM claim_messages ORDER BY id ASC'),
       db.query('SELECT claim_id, account_id, read_count FROM claim_reads'),
       db.query('SELECT claim_id, pickup_code_ciphertext, attempts, confirmed_at FROM handovers'),
       db.query('SELECT id, report_id, author_id, complaint, resolution FROM complaints ORDER BY id ASC'),
@@ -133,10 +134,13 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     for (const row of claimMessagesRes.rows) {
       if (!claimMessagesMap.has(row.claim_id)) claimMessagesMap.set(row.claim_id, [])
       claimMessagesMap.get(row.claim_id).push({
+        id: String(row.id),
         by: row.author_label,
         actor: row.author_id,
+        sender: row.author_id,
         text: row.message,
         time: formatWib(row.sent_at),
+        image: row.has_image ? true : undefined,
       })
     }
 
@@ -746,13 +750,23 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
       }
 
       if (action === 'message') {
-        allow(mine || holds || mediator)
-        const text = field(b.text, 'pesan')
+        allow(canReadClaimChat(u, i, c))
+        const requestId = b.requestId === undefined ? null : field(b.requestId, 'ID pengiriman', 80)
+        if (requestId) {
+          const dup = await client.query(
+            'SELECT 1 FROM claim_messages WHERE claim_id = $1 AND author_id = $2 AND request_id = $3 LIMIT 1',
+            [c.id, u.id, requestId],
+          )
+          if (dup.rowCount > 0) return
+        }
+        const attachment = b.image === undefined ? null : chatImage(b.image)
+        const text = attachment && (b.text === undefined || (typeof b.text === 'string' && !b.text.trim())) ? '' : field(b.text, 'pesan')
         const label = mine ? 'Pengaju' : holds ? 'Penyimpan' : 'Admin'
         await client.query('UPDATE claims SET version = version + 1 WHERE id = $1', [c.id])
         await client.query(
-          'INSERT INTO claim_messages (claim_id, author_id, author_label, message) VALUES ($1, $2, $3, $4)',
-          [c.id, u.id, label, text],
+          `INSERT INTO claim_messages (claim_id, author_id, author_label, message, request_id, image_bytes, image_type)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [c.id, u.id, label, text, requestId, attachment?.bytes || null, attachment?.type || null],
         )
         await client.query(
           `INSERT INTO claim_reads (claim_id, account_id, read_count)
@@ -924,6 +938,26 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     await pool.query(`UPDATE direct_chats SET ${readCol} = $2 WHERE id = $1`, [chatId, countRes.rows[0].total])
   }
 
+  async function messageImage(u, id, claimId, messageId) {
+    const reportId = Number(id)
+    const msgId = Number(messageId)
+    check(Number.isInteger(reportId) && Number.isInteger(msgId), 'Gambar tidak tersedia untuk akun ini.', 404)
+    const res = await pool.query(
+      `SELECT r.custodian_id, r.in_arbitration, r.archived, r.cancelled,
+              c.claimant_id, m.image_bytes, m.image_type
+       FROM claim_messages m
+       JOIN claims c ON c.id = m.claim_id
+       JOIN reports r ON r.id = c.report_id
+       WHERE r.id = $1 AND c.id = $2 AND m.id = $3`,
+      [reportId, claimId, msgId],
+    )
+    const row = res.rows[0]
+    const allowed = row && !row.archived && !row.cancelled &&
+      canReadClaimChat(u, { custodian: row.custodian_id, arbitration: row.in_arbitration }, { actor: row.claimant_id })
+    check(allowed && row.image_bytes && row.image_type, 'Gambar tidak tersedia untuk akun ini.', 404)
+    return { bytes: Buffer.from(row.image_bytes), type: row.image_type }
+  }
+
   return {
     user,
     auth,
@@ -933,6 +967,7 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     search,
     create,
     act,
+    messageImage,
     sendDirectMessage,
     readDirectChat,
     close: () => pool.end(),

@@ -193,8 +193,12 @@ test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
     await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject)})
     const call=(path,method='GET',body,token)=>new Promise((resolve,reject)=>{
       const req=http.request({socketPath,path,method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})}},res=>{
-        let data='';res.setEncoding('utf8');res.on('data',chunk=>{data+=chunk})
-        res.on('end',()=>resolve({status:res.statusCode,json:()=>JSON.parse(data)}))
+        const chunks = []
+        res.on('data', chunk => chunks.push(chunk))
+        res.on('end', () => {
+          const bytes = Buffer.concat(chunks)
+          resolve({ status: res.statusCode, headers: res.headers, bytes, json: () => JSON.parse(bytes) })
+        })
       })
       req.on('error',reject);req.end(body?JSON.stringify(body):undefined)
     })
@@ -240,6 +244,43 @@ test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
     assert.equal((await call('/items/2/cancel-report','POST',{},token)).status,204)
     assert.equal((await (await call('/state')).json()).items.some(i=>i.id===2),false)
     assert.deepEqual(await search('q=Dompet%20cokelat&archive=true', token), { ids: [] })
+
+    const claim = own.items.find(i => i.id === 3).claims[0].id
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAfsAAAAASUVORK5CYII='
+    const upload = (body, actor = token) => call('/items/3/message', 'POST', {claim, ...body}, actor)
+    const login = async id => (await (await call('/sessions/login', 'POST', credentials(id))).json()).token
+    const [finderToken, otherToken, adminToken] = await Promise.all(['ari', 'bima', 'admin'].map(login))
+    const sent = {image: {data: png, type: 'image/png'}, requestId: 'gambar-pertama'}
+    assert.equal((await upload(sent, otherToken)).status, 403)
+    assert.equal((await upload({})).status, 400)
+    const mismatch = await upload({image: {data: png, type: 'image/webp'}})
+    assert.equal(mismatch.status, 400)
+    assert.equal(mismatch.json().error, 'Format gambar tidak didukung.')
+    const tooLarge = await upload({image: {data: Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64'), type: 'image/png'}})
+    assert.equal(tooLarge.status, 413)
+    assert.equal(tooLarge.json().error, 'Ukuran gambar melebihi batas maksimal 5 MB.')
+    assert.equal((await upload(sent)).status, 204)
+    assert.equal((await upload(sent)).status, 204)
+    assert.equal((await upload({...sent, requestId: 'gambar-kedua', text: 'Foto tambahan'})).status, 204)
+    const updated = (await call('/state', 'GET', null, token)).json().items.find(i => i.id === 3).claims[0]
+    assert.equal(updated.version, 2)
+    assert.deepEqual(updated.messages.map(message => message.text), ['', 'Foto tambahan'])
+    assert.ok(updated.messages.every(message => message.hasImage && !message.image && !message.requestId))
+    const path = `/items/3/claims/${claim}/messages/${updated.messages[0].id}/image`
+    const download = actor => call(path, 'GET', null, actor)
+    const image = await download(token)
+    assert.equal(image.status, 200)
+    assert.equal(image.headers['content-type'], 'image/png')
+    assert.equal(image.headers['cache-control'], 'no-store')
+    assert.equal(image.bytes.toString('base64'), png)
+    assert.equal((await download(finderToken)).status, 200)
+    assert.equal((await download()).status, 401)
+    assert.equal((await download(otherToken)).status, 404)
+    assert.equal((await download(adminToken)).status, 404)
+    assert.equal((await call('/items/3/claim', 'POST', {evidence: 'Bukti lain'}, otherToken)).status, 204)
+    assert.equal((await download(adminToken)).status, 200)
+    assert.equal((await download(otherToken)).status, 404)
+
     assert.equal((await call('/session', 'DELETE', null, token)).status, 204)
     const signedOut = await (await call('/state', 'GET', null, token)).json()
     assert.equal(signedOut.user, null)

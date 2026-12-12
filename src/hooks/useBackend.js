@@ -62,6 +62,10 @@ export function useBackend() {
     ready: Boolean(data),
     error, setError, login, logout,
     create: body => mutate(() => request('/items', { method: 'POST', body })),
+    async sendClaimMessage(id, body) {
+      await request('/items/' + id + '/message', { method: 'POST', body, signal: AbortSignal.timeout(60_000) })
+      void refresh()
+    },
     act: (id, action, body = {}) => mutate(() => request('/items/' + id + '/' + action, { method: 'POST', body })),
     activate: id => mutate(() => request('/staff/' + id + '/activate', { method: 'POST' })),
     sendDirectMessage: (peerId, body) => mutate(() => request('/chats/' + peerId + '/messages', { method: 'POST', body })),
