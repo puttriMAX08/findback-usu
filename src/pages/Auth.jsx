@@ -90,8 +90,41 @@ function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) 
     } finally { setBusy(false) }
   }
 
-  return <section className="access-shell">
-    <aside className="access-art"><div><span>FindBack</span><p>Fakultas Ilmu Komputer dan Teknologi Informasi</p></div><Artwork kind="kampus" label="Ilustrasi kampus"/></aside>
+  const registerSteps = [
+    { id: 'form', num: 1, title: 'Data identitas', desc: 'Identitas kampus, WA & peran' },
+    { id: 'otp', num: 2, title: 'Verifikasi OTP WA', desc: 'Kode 6 digit berlaku 5 menit' },
+    { id: 'pending_approval', num: 3, title: 'Persetujuan admin', desc: 'Aktif setelah ditinjau admin' },
+  ]
+  const currentStepIndex = registerSteps.findIndex(s => s.id === step)
+
+  return <section className={`access-shell${register ? ' is-register' : ''}`}>
+    <aside className="access-art">
+      <div className="access-art-inner">
+        <div className="access-brand">
+          <span>FindBack</span>
+          <p>Fakultas Ilmu Komputer dan Teknologi Informasi</p>
+        </div>
+        {register && (
+          <ol className="access-steps" aria-label="Tahap pendaftaran">
+            {registerSteps.map((s, idx) => {
+              const state = idx < currentStepIndex ? 'done' : idx === currentStepIndex ? 'active' : 'upcoming'
+              return (
+                <li key={s.id} className={`access-step is-${state}`}>
+                  <span className="step-dot">{idx < currentStepIndex ? '✓' : s.num}</span>
+                  <div>
+                    <strong>{s.title}</strong>
+                    <small>{s.desc}</small>
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
+        )}
+        <div className="access-illustration">
+          <Artwork kind="kampus" label="Ilustrasi kampus"/>
+        </div>
+      </div>
+    </aside>
 
     {register && step === 'otp' ? (
       <form className="access-form" onSubmit={submitOtp}>
@@ -125,7 +158,7 @@ function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) 
 
         {register ? <>
           <label>Nama lengkap<input name="name" autoComplete="name" maxLength={80} required/></label>
-          <div className="row">
+          <div className="field-pair">
             <label>Jenis identitas
               <select name="identityType" defaultValue="NIM" required>
                 {identityTypes.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
@@ -133,8 +166,10 @@ function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) 
             </label>
             <label>Nomor identitas<input name="identityNumber" maxLength={32} placeholder="Contoh: 241401001" required/></label>
           </div>
-          <label>Nomor WhatsApp<input name="whatsapp" inputMode="tel" placeholder="08xx / 628xx / +628xx" required/></label>
-          <label>Email (opsional)<input name="email" type="email" autoComplete="email" placeholder="nama@usu.ac.id"/></label>
+          <div className="field-pair">
+            <label>Nomor WhatsApp<input name="whatsapp" inputMode="tel" placeholder="08xx / 628xx / +628xx" required/></label>
+            <label>Email (opsional)<input name="email" type="email" autoComplete="email" placeholder="nama@usu.ac.id"/></label>
+          </div>
           <label>Peran yang diminta
             <select name="requestedRole" defaultValue="user" required>
               {requestableRoles.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
