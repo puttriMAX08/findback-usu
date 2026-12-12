@@ -207,6 +207,46 @@ export function createAccountsService(state, outbox = null) {
       const byWhatsapp = all.find(u => u.whatsapp && u.whatsapp === input.whatsapp)
       const byEmail = all.find(u => u.email === input.email)
 
+      // Lanjutkan pendaftaran yang masih PENDING_OTP (belum verifikasi OTP) tanpa dianggap duplikat
+      const pendingOtpMatch = (byIdentity || byWhatsapp) &&
+        accountStatus(byIdentity || byWhatsapp) === ACCOUNT_STATUS.PENDING_OTP &&
+        (!byIdentity || !byWhatsapp || byIdentity.id === byWhatsapp.id) &&
+        (!byEmail || byEmail.id === (byIdentity || byWhatsapp).id)
+          ? (byIdentity || byWhatsapp)
+          : null
+
+      if (pendingOtpMatch) {
+        Object.assign(pendingOtpMatch, {
+          name: input.name,
+          email: input.email,
+          identityType: input.identityType,
+          identityNumber: input.identityNumber,
+          nim: input.nim,
+          whatsapp: input.whatsapp,
+          requestedRole: input.requestedRole,
+          role: input.requestedRole,
+          hash: hashPassword(input.password),
+          privacyConsentAt: now,
+          waOptInAt: now,
+          honestyPledgeAt: now,
+          proofAttachment: input.proofAttachment,
+        })
+        const recent = state.otpChallenges
+          .filter(c => c.accountId === pendingOtpMatch.id && c.purpose === OTP_PURPOSE_REGISTRATION && !c.consumedAt && now <= c.expiresAt)
+          .sort((a, b) => b.sentAt - a.sentAt)[0]
+        if (recent && now - recent.sentAt < OTP_RESEND_COOLDOWN_MS) {
+          return {
+            status: ACCOUNT_STATUS.PENDING_OTP,
+            accountId: pendingOtpMatch.id,
+            whatsapp: pendingOtpMatch.whatsapp,
+            maskedWhatsapp: maskWhatsApp(pendingOtpMatch.whatsapp),
+            expiresInSeconds: Math.max(1, Math.ceil((recent.expiresAt - now) / 1000)),
+            cooldownSeconds: Math.max(1, Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - recent.sentAt)) / 1000)),
+          }
+        }
+        return { status: ACCOUNT_STATUS.PENDING_OTP, ...issueOtp(pendingOtpMatch, pendingOtpMatch.whatsapp, OTP_PURPOSE_REGISTRATION, ip, now) }
+      }
+
       const rejectedMatch = byIdentity && accountStatus(byIdentity) === ACCOUNT_STATUS.REJECTED &&
         (!byWhatsapp || byWhatsapp.id === byIdentity.id) &&
         (!byEmail || byEmail.id === byIdentity.id) &&

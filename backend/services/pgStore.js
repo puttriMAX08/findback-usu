@@ -402,16 +402,13 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       }
       if (inferred && row.whatsapp) {
         const params = opts.waParams ? opts.waParams : [reportName, ...inferred.extraParams]
-        // Jalankan di luar transaksi bisnis utama agar kegagalan WA tidak pernah membatalkan transaksi
-        setImmediate(() => {
-          void outbox.enqueue({
-            recipientId: row.id,
-            whatsapp: row.whatsapp,
-            eventType,
-            params,
-            internalPath,
-          })
-        })
+        await outbox.enqueue({
+          recipientId: row.id,
+          whatsapp: row.whatsapp,
+          eventType,
+          params,
+          internalPath,
+        }, db)
       }
     }
   }
@@ -551,16 +548,14 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       [otpId, accountId, purpose, whatsapp, codeHmac, expiresAt, ip],
     )
     const purposeLabel = purpose === OTP_PURPOSE_PASSWORD_RESET ? 'pemulihan kata sandi' : purpose === OTP_PURPOSE_WA_CHANGE ? 'ganti nomor WhatsApp' : 'pendaftaran akun'
-    setImmediate(() => {
-      void outbox.enqueue({
-        recipientId: accountId,
-        whatsapp,
-        eventType: 'otp',
-        params: [code, purposeLabel],
-        internalPath: '/masuk',
-        idempotencyKey: `otp:${otpId}`,
-      })
-    })
+    await outbox.enqueue({
+      recipientId: accountId,
+      whatsapp,
+      eventType: 'otp',
+      params: [code, purposeLabel],
+      internalPath: '/masuk',
+      idempotencyKey: `otp:${otpId}`,
+    }, client)
     await deliverWhatsAppOtp({ whatsapp, code, purpose })
     return {
       accountId,
@@ -621,6 +616,52 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         const byIdentity = dupRes.rows.find(r => (r.identity_number || r.nim) === input.identityNumber)
         const byWhatsapp = dupRes.rows.find(r => r.whatsapp === input.whatsapp)
         const byEmail = dupRes.rows.find(r => r.email === input.email)
+
+        // Lanjutkan pendaftaran yang masih PENDING_OTP (belum verifikasi OTP) tanpa dianggap duplikat
+        const pendingCandidate = byIdentity || byWhatsapp
+        const pendingOtpMatch = pendingCandidate &&
+          pendingCandidate.status === ACCOUNT_STATUS.PENDING_OTP &&
+          (!byIdentity || !byWhatsapp || byIdentity.id === byWhatsapp.id) &&
+          (!byEmail || byEmail.id === pendingCandidate.id)
+            ? pendingCandidate
+            : null
+
+        if (pendingOtpMatch) {
+          const hash = hashPassword(input.password)
+          await client.query(
+            `UPDATE accounts
+             SET name = $2, email = $3, nim = $4, identity_type = $5, identity_number = $6,
+                 whatsapp = $7, requested_role = $8, role = $8, password_hash = $9,
+                 privacy_consent_at = now(), wa_opt_in_at = now(), honesty_pledge_at = now(),
+                 proof_attachment = $10
+             WHERE id = $1`,
+            [
+              pendingOtpMatch.id, input.name, input.email, input.nim, input.identityType,
+              input.identityNumber, input.whatsapp, input.requestedRole, hash, input.proofAttachment,
+            ],
+          )
+          const recentRes = await client.query(
+            `SELECT sent_at, expires_at FROM otp_challenges
+             WHERE account_id = $1 AND purpose = $2 AND consumed_at IS NULL AND expires_at > now()
+             ORDER BY sent_at DESC LIMIT 1`,
+            [pendingOtpMatch.id, OTP_PURPOSE_REGISTRATION],
+          )
+          const recent = recentRes.rows[0]
+          if (recent) {
+            const elapsedMs = Date.now() - new Date(recent.sent_at).getTime()
+            if (elapsedMs < OTP_RESEND_COOLDOWN_MS) {
+              return {
+                status: ACCOUNT_STATUS.PENDING_OTP,
+                accountId: pendingOtpMatch.id,
+                whatsapp: input.whatsapp,
+                maskedWhatsapp: maskWhatsApp(input.whatsapp),
+                expiresInSeconds: Math.max(1, Math.ceil((new Date(recent.expires_at).getTime() - Date.now()) / 1000)),
+                cooldownSeconds: Math.max(1, Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsedMs) / 1000)),
+              }
+            }
+          }
+          return { status: ACCOUNT_STATUS.PENDING_OTP, ...(await issueOtp(client, pendingOtpMatch.id, input.whatsapp, ip, OTP_PURPOSE_REGISTRATION)) }
+        }
 
         const rejectedMatch = byIdentity && byIdentity.status === ACCOUNT_STATUS.REJECTED &&
           (!byWhatsapp || byWhatsapp.id === byIdentity.id) &&
@@ -1232,31 +1273,27 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       if (isKtmReport(createdReport)) {
         const authorAcc = state.accounts.get(u.id)
         if (authorAcc?.whatsapp) {
-          setImmediate(() => {
-            void outbox.enqueue({
-              recipientId: u.id,
-              whatsapp: authorAcc.whatsapp,
-              eventType: 'ktm_hint',
-              params: [createdReport.name],
-              internalPath: `/barang/${reportId}`,
-              idempotencyKey: `ktm:${reportId}`,
-            })
-          })
+          await outbox.enqueue({
+            recipientId: u.id,
+            whatsapp: authorAcc.whatsapp,
+            eventType: 'ktm_hint',
+            params: [createdReport.name],
+            internalPath: `/barang/${reportId}`,
+            idempotencyKey: `ktm:${reportId}`,
+          }, client)
         }
       }
       if (target) {
         const targetAcc = state.accounts.get(target)
         if (targetAcc?.whatsapp) {
-          setImmediate(() => {
-            void outbox.enqueue({
-              recipientId: target,
-              whatsapp: targetAcc.whatsapp,
-              eventType: 'deposit_reminder',
-              params: [createdReport.name],
-              internalPath: '/petugas',
-              idempotencyKey: `deposit:${reportId}:${target}`,
-            })
-          })
+          await outbox.enqueue({
+            recipientId: target,
+            whatsapp: targetAcc.whatsapp,
+            eventType: 'deposit_reminder',
+            params: [createdReport.name],
+            internalPath: '/petugas',
+            idempotencyKey: `deposit:${reportId}:${target}`,
+          }, client)
         }
       }
 
@@ -1663,15 +1700,13 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
       const peerWa = await client.query('SELECT whatsapp FROM accounts WHERE id = $1', [peerId])
       if (peerWa.rows[0]?.whatsapp) {
-        setImmediate(() => {
-          void outbox.enqueue({
-            recipientId: peerId,
-            whatsapp: peerWa.rows[0].whatsapp,
-            eventType: 'chat_message',
-            params: [itemId ? `laporan #${itemId}` : 'percakapan langsung'],
-            internalPath: `/chat?akun=${u.id}${itemId ? '&barang=' + itemId : ''}`,
-          })
-        })
+        await outbox.enqueue({
+          recipientId: peerId,
+          whatsapp: peerWa.rows[0].whatsapp,
+          eventType: 'chat_message',
+          params: [itemId ? `laporan #${itemId}` : 'percakapan langsung'],
+          internalPath: `/chat?akun=${u.id}${itemId ? '&barang=' + itemId : ''}`,
+        }, client)
       }
 
       return {
@@ -1823,7 +1858,10 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     resolveIdentityDispute,
     updateNotificationPreferences,
     markNotificationsRead,
-    devOutboxList: async () => ({ provider: outbox.provider.name, entries: await outbox.list() }),
+    devOutboxList: async () => {
+      await outbox.processDue().catch(() => {})
+      return { provider: outbox.provider.name, entries: await outbox.list() }
+    },
     devOutboxProcess: async () => ({ processed: await outbox.processDue(), entries: await outbox.list() }),
     devOutboxDeliver: async id => ({ entry: await outbox.markDelivered(id) }),
     devOutboxRetry: async id => ({ entry: await outbox.retryEntry(id) }),

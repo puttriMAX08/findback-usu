@@ -164,7 +164,11 @@ export function parseRegistrationInput(b) {
 }
 
 function otpSecret() {
-  return process.env.OTP_SECRET || 'findback-dev-otp-secret-change-in-production'
+  if (process.env.OTP_SECRET) return process.env.OTP_SECRET
+  if (process.env.DATABASE_URL) {
+    return createHmac('sha256', 'findback-otp-key-derivation').update(process.env.DATABASE_URL).digest('hex')
+  }
+  return 'findback-dev-otp-secret-change-in-production'
 }
 
 export function hmacOtp({ purpose, whatsapp, code }) {
@@ -200,7 +204,7 @@ export async function deliverWhatsAppOtp({ whatsapp, code, purpose, onOtpSent })
     }).catch(err => {
       console.error('[OTP WA] Gagal mengirim ke webhook:', err.message)
     })
-  } else if (process.env.NODE_ENV !== 'test') {
+  } else if (process.env.NODE_ENV !== 'test' && process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
     console.log(`[OTP WA] Tujuan=${purpose} Nomor=${whatsapp} Kode=${code} (berlaku 5 menit)`)
   }
 }

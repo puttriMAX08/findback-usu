@@ -17,7 +17,7 @@ export function createMockWhatsAppProvider({ failNext = false } = {}) {
         throw new Error('Simulasi kegagalan pengiriman WhatsApp (mock).')
       }
       const messageId = 'mock-' + randomUUID()
-      if (process.env.NODE_ENV !== 'test') {
+      if (process.env.NODE_ENV !== 'test' && isDevOutboxEnabled()) {
         console.log(`[WA mock] to=${to} tpl=${templateName} (${category}) :: ${renderedBody}`)
       }
       return { ok: true, provider: 'mock', messageId, status: 'sent' }
