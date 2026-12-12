@@ -12,7 +12,7 @@ function Thumb({ item }) {
   </span>
 }
 
-export function Profile({ role, items, user, catalog, act, completeProfile, requestWhatsappChange, verifyWhatsappChange, logoutAll }) {
+export function Profile({ role, items, user, catalog, notificationPrefs = [], act, completeProfile, requestWhatsappChange, verifyWhatsappChange, updateNotificationPreferences, logoutAll }) {
   const navigate = useNavigate()
   const [tab, setTab] = useState(user?.needsProfileCompletion ? 'Keamanan' : 'Laporan')
   const [waStep, setWaStep] = useState('idle') // 'idle' | 'verify'
@@ -150,19 +150,69 @@ export function Profile({ role, items, user, catalog, act, completeProfile, requ
           <p className="meta">Sesi login otomatis kedaluwarsa setelah 24 jam. Anda dapat mencabut semua sesi aktif di perangkat lain kapan saja.</p>
           <button type="button" className="btn alt" disabled={busy} onClick={handleLogoutAll}>Keluar dari semua perangkat</button>
         </section>
+        {notificationPrefs.length > 0 && (
+          <section className="box" style={{ gridColumn: '1 / -1' }}>
+            <h2>Preferensi notifikasi WhatsApp &amp; In-App</h2>
+            <p className="meta">Notifikasi OTP dan keamanan akun bersifat wajib dan tidak dapat dinonaktifkan. Pengiriman WA dibatasi maksimal 10 pesan utilitas per jam.</p>
+            <div className="reg-list">
+              {notificationPrefs.map(pref => (
+                <div className="reg-head" key={pref.eventType} style={{ padding: '6px 0', borderBottom: '1px solid var(--line, #2a3a35)' }}>
+                  <div>
+                    <b>{pref.label}</b>{' '}
+                    {pref.mandatory && <span className="tag">Wajib</span>}
+                  </div>
+                  <div className="row">
+                    <label className="consent-check">
+                      <input
+                        type="checkbox"
+                        checked={pref.waEnabled}
+                        disabled={pref.mandatory || busy}
+                        onChange={e => updateNotificationPreferences([{ eventType: pref.eventType, waEnabled: e.target.checked, inAppEnabled: pref.inAppEnabled }])}
+                      /> WA
+                    </label>
+                    <label className="consent-check">
+                      <input
+                        type="checkbox"
+                        checked={pref.inAppEnabled}
+                        disabled={pref.mandatory || busy}
+                        onChange={e => updateNotificationPreferences([{ eventType: pref.eventType, waEnabled: pref.waEnabled, inAppEnabled: e.target.checked }])}
+                      /> In-App
+                    </label>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     )}
   </Need>
 }
 
-export function Notifications({ role, items, notices = [], matches = [] }) {
+export function Notifications({ role, items, notices = [], unreadNotices = 0, matches = [], markNotificationsRead }) {
   const reports = new Map(items.map(i => [i.id, i]))
   const chronological = [...notices].reverse()
-  return <Need role={role} roles={['user', 'staff', 'admin']}><header className="workspace-head"><h1>Notifikasi</h1></header><div className="two">
-    <section className="box"><h2>Kabar laporan</h2>{chronological.length ? <ul className="log">{chronological.map((n, k) => {
-      const item = reports.get(n.item)
-      return <li key={k} className="notice-entry"><Thumb item={item}/><div><Link to={'/barang/' + n.item}>{item ? `${item.name} — ` : ''}{n.text}</Link><small className="meta">{n.time}</small></div></li>
-    })}</ul> : <p>Belum ada pemberitahuan baru.</p>}</section>
+  return <Need role={role} roles={['user', 'staff', 'admin']}>
+    <header className="workspace-head">
+      <div>
+        <h1>Notifikasi</h1>
+        <p className="meta">{unreadNotices} belum dibaca · Mencakup kabar laporan dan peristiwa akun.</p>
+      </div>
+      {unreadNotices > 0 && <button className="btn alt sm" onClick={markNotificationsRead}>Tandai semua dibaca</button>}
+    </header>
+    <div className="two">
+      <section className="box"><h2>Kabar akun &amp; laporan</h2>{chronological.length ? <ul className="log">{chronological.map((n, k) => {
+        const item = n.item ? reports.get(n.item) : null
+        const targetPath = n.internalPath || (item ? `/barang/${item.id}` : '/notifikasi')
+        return <li key={k} className="notice-entry">
+          {item ? <Thumb item={item}/> : <span className="tag">Akun</span>}
+          <div>
+            <Link to={targetPath}>{item ? `${item.name} — ` : ''}{n.text}</Link>
+            {!n.read && <span className="nav-badge chat-badge" style={{ marginLeft: 6 }}>Baru</span>}
+            <small className="meta">{n.time}</small>
+          </div>
+        </li>
+      })}</ul> : <p>Belum ada pemberitahuan baru.</p>}</section>
     <section className="box"><h2>Barang yang mungkin cocok</h2>{matches.length ? matches.map(({ lost, found, score, reasons }) => {
       const foundItem = reports.get(found)
       return <article key={lost + '-' + found} className="record-link">

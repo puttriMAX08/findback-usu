@@ -4,12 +4,30 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import jpeg from 'jpeg-js'
 import { createStore } from '../services/store.js'
 import { createApi } from '../app.js'
 import { matching } from '../services/lifecycle.js'
 import { futureReportDateError, reportToday } from '../utils/reportDate.js'
+import { moderatePhoto, photoDataUrl } from '../services/reportPhotos.js'
 
 const credentials = id => ({login:id+'@findback.test',password:'Kampus-'+id+'-26'})
+
+test('moderasi foto menghasilkan blok mosaik dengan warna berbeda di dalam area pilihan', async () => {
+  const width = 120
+  const height = 96
+  const data = Buffer.alloc(width * height * 4, 255)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) data.fill(x * 2, (y * width + x) * 4, (y * width + x) * 4 + 3)
+  }
+  const original = jpeg.encode({ data, width, height }, 90).data
+  const mosaic = jpeg.decode(await moderatePhoto(photoDataUrl(original), [{ x: 0.2, y: 0.25, width: 0.6, height: 0.5 }]))
+  const pixel = (x, y) => mosaic.data[(y * width + x) * 4]
+  assert.ok(Math.abs(pixel(28, 30) - pixel(33, 30)) <= 4)
+  assert.ok(pixel(42, 30) - pixel(30, 30) >= 15)
+  assert.ok(Math.abs(pixel(8, 30) - jpeg.decode(original).data[(30 * width + 8) * 4]) <= 3)
+})
+
 function createTestState(){
   const baseAccounts = [
     { id: 'ari', name: 'Ari', role: 'user', nim: '241401001' },
@@ -259,15 +277,65 @@ test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
     assert.equal((await call('/items/3/edit-report','POST',{version:0,loc:'Lab'},token)).status,403)
     assert.equal((await call('/items/2/edit-report','POST',{version:0,loc:'Lab'},token)).status,204)
     assert.equal((await (await call('/state')).json()).items.find(i=>i.id===2).loc,'Lab')
-    assert.equal((await call('/items/2/cancel-report','POST',{},token)).status,204)
-    assert.equal((await (await call('/state')).json()).items.some(i=>i.id===2),false)
-    assert.deepEqual(await search('q=Dompet%20cokelat&archive=true', token), { ids: [] })
 
     const claim = own.items.find(i => i.id === 3).claims[0].id
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAfsAAAAASUVORK5CYII='
     const upload = (body, actor = token) => call('/items/3/message', 'POST', {claim, ...body}, actor)
     const login = async id => (await (await call('/sessions/login', 'POST', credentials(id))).json()).token
     const [finderToken, otherToken, adminToken] = await Promise.all(['ari', 'bima', 'admin'].map(login))
+
+    const publicPhoto = '/items/2/photo'
+    const photoReview = '/admin/reports/2/photo'
+    const moderate = (body, actor = adminToken) => call('/items/2/moderate-photo', 'POST', body, actor)
+    const review = () => call(photoReview, 'GET', null, adminToken)
+    const before = await call(publicPhoto)
+    assert.equal(before.status, 200)
+    assert.equal((await call(photoReview)).status, 401)
+    assert.equal((await call(photoReview, 'GET', null, token)).status, 403)
+    const initial = (await review()).json()
+    assert.equal(initial.original, 'data:image/jpeg;base64,' + before.bytes.toString('base64'))
+    assert.deepEqual(initial.history, [])
+    const area = {x: 0.1, y: 0.1, width: 0.4, height: 0.2}
+    const moderation = {revision: initial.revision, areas: [area], reason: 'Menutupi identitas pada foto'}
+    assert.equal((await moderate(moderation, token)).status, 403)
+    assert.equal((await moderate({...moderation, areas: [{...area, width: 2}]})).status, 400)
+    assert.equal((await moderate({...moderation, reason: ' '})).status, 400)
+    assert.equal((await call(photoReview + '/preview', 'POST', moderation, token)).status, 403)
+    const preview = await call(photoReview + '/preview', 'POST', moderation, adminToken)
+    assert.equal(preview.status, 200)
+    assert.notDeepEqual(preview.bytes, before.bytes)
+    assert.deepEqual((await call(publicPhoto)).bytes, before.bytes)
+    assert.equal((await moderate(moderation)).status, 204)
+    assert.equal((await moderate(moderation)).status, 409)
+    const after = await call(publicPhoto)
+    assert.deepEqual(after.bytes, preview.bytes)
+    assert.equal(after.headers['cache-control'], 'no-store')
+    const reviewed = (await review()).json()
+    assert.equal(reviewed.original, initial.original)
+    assert.deepEqual(reviewed.areas, [area])
+    assert.equal(reviewed.history[0].reason, moderation.reason)
+    const forOwner = (await call('/state', 'GET', null, token)).json()
+    assert.ok(forOwner.notices.some(notice => notice.item === 2 && notice.text.includes('menyamarkan')))
+    const forPublic = (await call('/state')).json()
+    assert.equal(forPublic.items.find(i => i.id === 2).photo, '/api/items/2/photo?v=1')
+    assert.ok(!JSON.stringify(forPublic).includes(moderation.reason))
+    assert.ok(!JSON.stringify(forPublic).includes(initial.original))
+
+    const replacement = 'data:image/jpeg;base64,' + (await call('/items/4/photo')).bytes.toString('base64')
+    const reportVersion = forOwner.items.find(i => i.id === 2).reportVersion
+    assert.equal((await call('/items/2/edit-report', 'POST', {version: reportVersion, photo: replacement}, token)).status, 204)
+    assert.equal((await call(publicPhoto)).status, 404)
+    const pendingPhoto = (await review()).json()
+    assert.equal(pendingPhoto.original, replacement)
+    assert.deepEqual(pendingPhoto.areas, [])
+    assert.equal(pendingPhoto.history[0].reason, moderation.reason)
+    assert.equal((await moderate({...moderation, revision: pendingPhoto.revision})).status, 204)
+    assert.equal((await call(publicPhoto)).status, 200)
+    assert.equal((await call('/items/2/cancel-report','POST',{},token)).status,204)
+    assert.equal((await (await call('/state')).json()).items.some(i=>i.id===2),false)
+    assert.deepEqual(await search('q=Dompet%20cokelat&archive=true', token), { ids: [] })
+    assert.equal((await call(publicPhoto)).status, 404)
+
     const sent = {image: {data: png, type: 'image/png'}, requestId: 'gambar-pertama'}
     assert.equal((await upload(sent, otherToken)).status, 403)
     assert.equal((await upload({})).status, 400)
@@ -707,4 +775,106 @@ test('M1B: migrasi hash bcrypt, sesi kedaluwarsa, penguncian login, lupa sandi, 
   const fresh = db.auth('login', credentials('satpam'), { ip: '9.9.9.5' })
   now += 24 * 3_600_000 + 1
   assert.equal(db.user(fresh.token), undefined)
+})
+
+test('M2: WhatsAppProvider, outbox idempoten & retry eksponensial, konten aman, preferensi, notif akun in-app, dan guard /dev/wa-outbox', async (t) => {
+  let now = 8_000_000
+  t.mock.method(Date, 'now', () => now)
+  const state = createTestState()
+  state.accounts.get('ari').whatsapp = '6281111111111'
+  state.accounts.get('nia').whatsapp = '6282222222222'
+  state.accounts.get('admin').whatsapp = '6283333333333'
+
+  let failProvider = true
+  const customProvider = {
+    name: 'mock',
+    async sendTemplate() {
+      if (failProvider) throw new Error('Provider sementara down')
+      return { ok: true, provider: 'mock', messageId: 'msg-ok', status: 'sent' }
+    },
+  }
+  const db = createStore(state, { whatsappProvider: customProvider })
+  const ari = db.user(db.auth('login', credentials('ari')).token)
+  const nia = db.user(db.auth('login', credentials('nia')).token)
+  const admin = db.user(db.auth('login', credentials('admin')).token)
+
+  // 1. Kegagalan WA TIDAK membatalkan transaksi bisnis (laporan KTM tetap dibuat + outbox queued dengan retry eksponensial)
+  const ktm = db.create(ari, {
+    type: 'temuan', name: 'Kartu Tanda Mahasiswa', cat: 'Kartu', color: 'Putih',
+    loc: 'Lab 1', date: '2026-11-28', desc: 'Ditemukan di meja', secret: 'RAHASIA-TIDAK-BOLEH-BOCOR',
+  })
+  assert.ok(ktm.id)
+  await new Promise(r => setImmediate(r))
+  const outbox1 = db.devOutboxList().entries
+  const ktmEntry = outbox1.find(e => e.eventType === 'ktm_hint')
+  assert.ok(ktmEntry)
+  assert.equal(ktmEntry.status, 'queued')
+  assert.equal(ktmEntry.attempts, 1)
+  assert.equal(ktmEntry.templateCategory, 'utility')
+  assert.equal(ktmEntry.renderedBody.includes('RAHASIA-TIDAK-BOLEH-BOCOR'), false)
+  assert.ok(ktmEntry.internalPath.startsWith('/barang/'))
+
+  // Retry berhasil setelah backoff 30 detik berlalu -> status sent -> delivered
+  failProvider = false
+  now += 31_000
+  await db.devOutboxProcess()
+  const afterRetry = db.devOutboxList().entries.find(e => e.id === ktmEntry.id)
+  assert.equal(afterRetry.status, 'sent')
+  db.devOutboxDeliver(ktmEntry.id)
+  assert.equal(db.devOutboxList().entries.find(e => e.id === ktmEntry.id).status, 'delivered')
+
+  // 2. Preferensi: event opsional bisa dimatikan, tapi event wajib (otp / account_security) tetap terkunci true
+  db.updateNotificationPreferences(ari, {
+    preferences: [
+      { eventType: 'claim_new', waEnabled: false, inAppEnabled: true },
+      { eventType: 'otp', waEnabled: false, inAppEnabled: false },
+      { eventType: 'account_security', waEnabled: false, inAppEnabled: false },
+    ],
+  })
+  const prefs = db.snapshot(ari).notificationPrefs
+  assert.equal(prefs.find(p => p.eventType === 'claim_new').waEnabled, false)
+  assert.equal(prefs.find(p => p.eventType === 'otp').waEnabled, true)
+  assert.equal(prefs.find(p => p.eventType === 'account_security').waEnabled, true)
+
+  // Klaim baru oleh Nia tidak kirim WA ke Ari karena claim_new WA dimatikan, tapi in-app tetap masuk
+  const countBefore = db.devOutboxList().entries.length
+  db.act(nia, 3, 'claim', { evidence: 'BUKTI-PRIVAT-NIA' })
+  await new Promise(r => setImmediate(r))
+  assert.equal(db.devOutboxList().entries.length, countBefore)
+  assert.ok(db.snapshot(ari).unreadNotices >= 1)
+  db.markNotificationsRead(ari)
+  assert.equal(db.snapshot(ari).unreadNotices, 0)
+
+  // 3. Peristiwa akun tanpa laporan (antrean pendaftaran -> in-app & WA ke admin) + OTP kategori authentication
+  let lastOtp = null
+  state.onOtpSent = p => { lastOtp = p }
+  const reg = db.auth('register', {
+    name: 'Dina', identityType: 'NIM', identityNumber: '241401888', whatsapp: '08177776666',
+    email: 'dina@usu.ac.id', requestedRole: 'user', password: 'Password123',
+    privacyConsent: true, waOptIn: true, honestyPledge: true,
+  }, { ip: '7.7.7.7' })
+  await new Promise(r => setImmediate(r))
+  assert.ok(db.devOutboxList().entries.some(e => e.eventType === 'otp' && e.templateCategory === 'authentication'))
+  db.verifyOtp({ whatsapp: '628177776666', code: lastOtp.code })
+  const adminSnap = db.snapshot(admin)
+  assert.ok(adminSnap.notices.some(n => n.item === null && n.eventType === 'admin_registration_queue' && n.internalPath === '/admin'))
+  assert.ok(adminSnap.unreadNotices >= 1)
+
+  // 4. Guard /dev/wa-outbox: 200 saat dev aktif, 404 saat dinonaktifkan
+  const socketPath = process.platform === 'win32' ? '\\\\.\\pipe\\findback-m2-' + randomUUID() : join(tmpdir(), 'findback-m2-' + randomUUID() + '.sock')
+  const server = createApi(db).listen(socketPath)
+  try {
+    await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject) })
+    const getStatus = () => new Promise((resolve, reject) => {
+      const req = http.request({ socketPath, path: '/dev/wa-outbox', method: 'GET' }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)) })
+      req.on('error', reject); req.end()
+    })
+    process.env.ENABLE_WA_OUTBOX_DEV = 'true'
+    assert.equal(await getStatus(), 200)
+    process.env.ENABLE_WA_OUTBOX_DEV = 'false'
+    assert.equal(await getStatus(), 404)
+  } finally {
+    delete process.env.ENABLE_WA_OUTBOX_DEV
+    await new Promise(resolve => server.close(resolve))
+  }
 })

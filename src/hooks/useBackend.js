@@ -62,6 +62,8 @@ export function useBackend() {
     setSession(null)
     return res
   })
+  const updateNotificationPreferences = preferences => mutate(() => request('/profile/notification-preferences', { method: 'POST', body: { preferences } }))
+  const markNotificationsRead = () => mutate(() => request('/notifications/read', { method: 'POST' }))
   const logout = () => mutate(async () => {
     await request('/session', { method: 'DELETE' })
     setSession(null)
@@ -78,16 +80,23 @@ export function useBackend() {
     identityDisputes: data?.identityDisputes || [],
     directChats: data?.directChats || [],
     chatUnread: data?.chatUnread || 0,
+    unreadNotices: data?.unreadNotices || 0,
+    notificationPrefs: data?.notificationPrefs || [],
     role: data?.user?.role,
     ready: Boolean(data),
     error, setError, login, verifyOtp, resendOtp,
     forgotPassword, resetPassword, reportIdentityDispute,
     completeProfile, requestWhatsappChange, verifyWhatsappChange,
+    updateNotificationPreferences, markNotificationsRead,
     logout, logoutAll,
     create: body => mutate(() => request('/items', { method: 'POST', body })),
     async sendClaimMessage(id, body) {
       await request('/items/' + id + '/message', { method: 'POST', body, signal: AbortSignal.timeout(60_000) })
       void refresh()
+    },
+    async savePhotoModeration(id, body) {
+      await request('/items/' + id + '/moderate-photo', { method: 'POST', body })
+      await refresh()
     },
     act: (id, action, body = {}) => mutate(() => request('/items/' + id + '/' + action, { method: 'POST', body })),
     reviewRegistration: (id, body) => mutate(() => request('/admin/registrations/' + id + '/review', { method: 'POST', body })),

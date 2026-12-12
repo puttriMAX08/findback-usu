@@ -7,25 +7,58 @@ import { createAccountsService } from './accounts.js'
 import { services, personal, inArchive, updateDeadlines, hasTransaction, canReadClaimChat } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
 import { isAccountActive } from '../utils/registration.js'
+import { isKtmReport } from '../config/waTemplates.js'
+import { createMemoryWaOutbox } from './waOutbox.js'
+import { requirePhotoAdmin, checkPhotoRevision, photoBytes, photoDataUrl, validPhotoAreas, moderatePhoto, photoModeratedNotice } from './reportPhotos.js'
 
 const APPEAL_WINDOW_MS = 2 * 60_000 // Durasi singkat khusus simulasi kelas.
 const limitedFields = ['loc', 'desc']
 
-export function createStore(state = { accounts: new Map(), sessions: new Map(), notices: [], notifiedMatches: new Set(), submissions: new Map(), items: [], sequence: 0 }) {
+export function createStore(state = { accounts: new Map(), sessions: new Map(), notices: [], notifiedMatches: new Set(), submissions: new Map(), items: [], sequence: 0 }, { whatsappProvider } = {}) {
   if (!state.otpChallenges) state.otpChallenges = []
   if (!state.duplicateSignals) state.duplicateSignals = []
   if (!state.loginAttempts) state.loginAttempts = new Map()
   if (!state.identityDisputes) state.identityDisputes = []
+  if (!state.waOutbox) state.waOutbox = []
+  if (!state.notificationPrefs) state.notificationPrefs = new Map()
+  const outbox = createMemoryWaOutbox(state, whatsappProvider)
   const { accounts, items, notices, notifiedMatches, submissions, directChats = [] } = state
   const { editMode, matchesFor, snapshot, search } = createReportQueries(state)
   const activeAdminIds = () => [...accounts.values()].filter(a => a.role === 'admin' && isAccountActive(a)).map(a => a.id)
-  const notify = (id,item,text,matchKey) => {
+  const inferEvent = (text, matchKeyVal) => {
+    if (matchKeyVal) return { eventType: 'match_found', params: item => [item.name] }
+    const t = String(text || '').toLowerCase()
+    if (t.includes('klaim baru')) return { eventType: 'claim_new', params: item => [item.name] }
+    if (t.includes('klaim disetujui')) return { eventType: 'pickup_ready', params: item => [item.name] }
+    if (t.includes('klaim ditolak')) return { eventType: 'claim_decision', params: item => [item.name, 'Ditolak'] }
+    if (t.includes('pesaing') || t.includes('keberatan') || t.includes('mediasi')) return { eventType: 'claim_dispute', params: item => [item.name] }
+    if (t.includes('serah terima selesai') || t.includes('telah menerima barang')) return { eventType: 'handover_done', params: item => [item.name] }
+    if (t.includes('titipan')) return { eventType: 'deposit_reminder', params: item => [item.name] }
+    if (t.includes('jam') || t.includes('hari') || t.includes('arsip')) return { eventType: 'sla_reminder', params: item => [item.name, text] }
+    return null
+  }
+  const notify = (id,item,text,matchKeyVal) => {
     if (!id) return
-    if (id === 'admin') {
-      for (const adminId of activeAdminIds()) notices.unshift({ id: adminId, item: item.id, text, time: timestamp(), matchKey })
-      return
+    const recipients = id === 'admin' ? activeAdminIds() : [id]
+    const inferred = inferEvent(text, matchKeyVal)
+    const eventType = inferred?.eventType || 'general'
+    const internalPath = item ? `/barang/${item.id}` : '/notifikasi'
+    for (const recipientId of recipients) {
+      const pref = outbox.getPreference(recipientId, eventType)
+      if (pref.inAppEnabled) {
+        notices.unshift({ id: recipientId, item: item?.id ?? null, eventType, internalPath, text, time: timestamp(), matchKey: matchKeyVal, read: false })
+      }
+      const acc = accounts.get(recipientId)
+      if (inferred && acc?.whatsapp) {
+        outbox.enqueue({
+          recipientId,
+          whatsapp: acc.whatsapp,
+          eventType,
+          params: inferred.params(item),
+          internalPath,
+        })
+      }
     }
-    notices.unshift({id,item:item.id,text,time:timestamp(),matchKey})
   }
   const record = (item,text) => {
     item.lastActivity=Date.now()
@@ -55,6 +88,18 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     const i={...fields,complaints:[],storage:found && u.role==='staff'?services[u.id]?.location:null,linkedLost:linkedLost?.id,id:++state.sequence,type,author:u.id,custodian:found?u.id:null,target,deposit:target?digits():null,arbitration:false,returned:false,archived:false,claims:[],log:[]}
     items.unshift(i);record(i,'Laporan dibuat');
     notifyMatches(i)
+    if (isKtmReport(i)) {
+      const authorAcc = accounts.get(u.id)
+      if (authorAcc?.whatsapp) {
+        outbox.enqueue({ recipientId: u.id, whatsapp: authorAcc.whatsapp, eventType: 'ktm_hint', params: [i.name], internalPath: `/barang/${i.id}`, idempotencyKey: `ktm:${i.id}` })
+      }
+    }
+    if (target) {
+      const targetAcc = accounts.get(target)
+      if (targetAcc?.whatsapp) {
+        outbox.enqueue({ recipientId: target, whatsapp: targetAcc.whatsapp, eventType: 'deposit_reminder', params: [i.name], internalPath: '/petugas', idempotencyKey: `deposit:${i.id}:${target}` })
+      }
+    }
     if(linkedLost){record(linkedLost,'Laporan temuan terkait ditambahkan');linkedLost.reminded=0}
     if(linkedLost)notify(linkedLost.author,i,'Ada temuan yang dihubungkan ke laporan kehilanganmu.');const result={id:i.id,code:i.deposit};if(key)submissions.set(key,result);return result
   }
@@ -67,6 +112,10 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     const changes=keys.map(key=>[key,reportFields[key][1](b[key],i.type)]).filter(([key,value])=>i[key]!==value)
     if(!changes.length)return
     Object.assign(i,Object.fromEntries(changes))
+    if (changes.some(([key]) => key === 'photo')) {
+      i.photoRevision = (i.photoRevision || 0) + 1
+      i.moderatedPhoto = undefined
+    }
     i.reportVersion=(i.reportVersion || 0)+1
     i.reminded=0
     record(i,'Pelapor memperbarui laporan ('+changes.map(([key])=>reportFields[key][0]).join(', ')+')')
@@ -80,6 +129,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     notifyMatches(i)
   }
   function act(u,id,action,b) {
+    if (action === 'moderate-photo') return savePhotoModeration(u, id, b)
     sweep()
     allow(isAccountActive(u))
     const i=items.find(i=>i.id===Number(id) && !i.archived && !i.cancelled)
@@ -128,6 +178,13 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       allow(mine || holds || mediator)
       c.lastRead=c.lastRead || {}
       c.lastRead[u.id]=c.messages.length
+      for (const recipientId of new Set([c.actor, i.custodian, ...(i.arbitration ? activeAdminIds() : [])])) {
+        if (recipientId === u.id) continue
+        const acc = accounts.get(recipientId)
+        if (acc?.whatsapp) {
+          outbox.enqueue({ recipientId, whatsapp: acc.whatsapp, eventType: 'chat_message', params: [`klaim ${i.name}`], internalPath: `/klaim/${i.id}/chat?klaim=${c.id}` })
+        }
+      }
       return
     }
     check(!i.returned && i.type==='temuan','Transaksi barang sudah ditutup atau jenis laporan tidak sesuai.')
@@ -172,6 +229,13 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       c.messages.push({id:randomUUID(),actor:u.id,sender:u.id,requestId,by:mine?'Pengaju':holds?'Penyimpan':'Admin',text,time:timestamp(),image:attachment})
       c.lastRead=c.lastRead || {}
       c.lastRead[u.id]=c.messages.length
+      for (const recipientId of new Set([c.actor, i.custodian, ...(i.arbitration ? activeAdminIds() : [])])) {
+        if (recipientId === u.id) continue
+        const acc = accounts.get(recipientId)
+        if (acc?.whatsapp) {
+          outbox.enqueue({ recipientId, whatsapp: acc.whatsapp, eventType: 'chat_message', params: [`klaim ${i.name}`], internalPath: `/klaim/${i.id}/chat?klaim=${c.id}` })
+        }
+      }
       return
     }
     if(action==='appeal'){
@@ -212,6 +276,31 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     for(const recipient of new Set([c.actor,i.author,i.custodian]))notify(recipient,i,'Serah terima selesai.')
   }
 
+  function reportForPhoto(id) {
+    const item = items.find(entry => entry.id === Number(id) && !entry.archived && !entry.cancelled)
+    check(item, 'Foto laporan tidak tersedia.', 404)
+    return item
+  }
+
+  async function savePhotoModeration(actor, id, body) {
+    requirePhotoAdmin(actor)
+    const item = reportForPhoto(id)
+    checkPhotoRevision(body.revision, item.photoRevision || 0)
+    const reason = field(body.reason, 'alasan moderasi foto', 500)
+    const areas = validPhotoAreas(body.areas)
+    const original = item.photo
+    const moderated = await moderatePhoto(original, areas)
+    reportForPhoto(id)
+    checkPhotoRevision(body.revision, item.photoRevision || 0)
+    item.photoRevision = (item.photoRevision || 0) + 1
+    item.photoReviewRequired = true
+    item.moderatedPhoto = moderated
+    const history = item.photoModerationHistory ||= []
+    history.unshift({ id: randomUUID(), original, areas, reason, moderator: actor.name, time: timestamp() })
+    item.log.push(timestamp() + ' — Admin memoderasi foto laporan')
+    notify(item.author, item, photoModeratedNotice)
+  }
+
   function sendDirectMessage(u, peerId, b = {}) {
     allow(isAccountActive(u))
     const peer = accounts.get(peerId)
@@ -231,6 +320,9 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     check(text || attachment, 'Tulis pesan atau lampirkan foto.')
     chat.messages.push({ id: randomUUID(), from: u.id, byName: u.name, role: u.role, text, attachment, time: timestamp() })
     chat.lastRead[u.id] = chat.messages.length
+    if (peer?.whatsapp) {
+      outbox.enqueue({ recipientId: peer.id, whatsapp: peer.whatsapp, eventType: 'chat_message', params: [`barang ${item.name}`], internalPath: `/chat?akun=${u.id}&barang=${item.id}` })
+    }
     return { id: chat.id }
   }
 
@@ -247,9 +339,34 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   }
 
   return {
-    ...createAccountsService(state),
+    ...createAccountsService(state, outbox),
     create,
     act,
+    devOutboxList: () => ({ provider: outbox.provider.name, entries: outbox.list() }),
+    devOutboxProcess: async () => ({ processed: await outbox.processDue(), entries: outbox.list() }),
+    devOutboxDeliver: id => ({ entry: outbox.markDelivered(id) }),
+    devOutboxRetry: async id => ({ entry: await outbox.retryEntry(id) }),
+    async reportPhoto(id) {
+      const item = reportForPhoto(id)
+      if (item.moderatedPhoto) return item.moderatedPhoto
+      check(!item.photoReviewRequired, 'Foto publik sedang menunggu moderasi.', 404)
+      return photoBytes(item.photo)
+    },
+    async photoReview(actor, id) {
+      requirePhotoAdmin(actor)
+      const item = reportForPhoto(id)
+      const history = (item.photoModerationHistory || []).map(({ id, areas, reason, moderator, time }) => ({ id, areas, reason, moderator, time }))
+      const revision = item.photoRevision || 0
+      const areas = item.moderatedPhoto ? history[0].areas : []
+      const original = item.photo ? photoDataUrl(await photoBytes(item.photo)) : undefined
+      return { original, revision, areas, history }
+    },
+    async previewPhotoModeration(actor, id, body) {
+      requirePhotoAdmin(actor)
+      const item = reportForPhoto(id)
+      checkPhotoRevision(body.revision, item.photoRevision || 0)
+      return moderatePhoto(item.photo, validPhotoAreas(body.areas))
+    },
     sendDirectMessage,
     readDirectChat,
     messageImage(u, id, claimId, messageId) {
