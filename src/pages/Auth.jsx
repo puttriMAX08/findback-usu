@@ -4,7 +4,7 @@ import { ArrowRight, CheckCircle2, Eye, EyeOff, RefreshCw } from 'lucide-react'
 import { Artwork } from '../assets/Artwork'
 import PhotoInput from '../components/PhotoInput'
 
-function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) {
+function AccessPage({ login, verifyOtp, resendOtp, forgotPassword, resetPassword, reportIdentityDispute, catalog, register = false }) {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const rawNext = params.get('next') || ''
@@ -12,11 +12,13 @@ function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) 
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [proofAttachment, setProofAttachment] = useState()
-  const [step, setStep] = useState('form') // 'form' | 'otp' | 'pending_approval'
+  const [step, setStep] = useState('form') // register: 'form'|'otp'|'pending_approval' ; login: 'form'|'forgot'|'reset'|'dispute'|'done'
   const [otpWhatsapp, setOtpWhatsapp] = useState('')
   const [otpCode, setOtpCode] = useState('')
   const [cooldown, setCooldown] = useState(0)
   const [statusMessage, setStatusMessage] = useState('')
+  const [resetLogin, setResetLogin] = useState('')
+  const [maskedTarget, setMaskedTarget] = useState('')
 
   const identityTypes = catalog?.identityTypes || [
     { id: 'NIM', label: 'NIM (Mahasiswa)' },
@@ -58,6 +60,10 @@ function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) 
         return
       }
       if (result.role) {
+        if (result.needsProfileCompletion) {
+          navigate('/profil')
+          return
+        }
         const fallback = ({ admin: '/admin', staff: '/petugas' })[result.role] || '/'
         const canUseNext = nextPath && (result.role !== 'admin' || !nextPath.startsWith('/lapor'))
         navigate(canUseNext ? nextPath : fallback)
@@ -90,8 +96,86 @@ function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) 
     } finally { setBusy(false) }
   }
 
-  return <section className="access-shell">
-    <aside className="access-art"><div><span>FindBack</span><p>Fakultas Ilmu Komputer dan Teknologi Informasi</p></div><Artwork kind="kampus" label="Ilustrasi kampus"/></aside>
+  async function handleForgot(event) {
+    event.preventDefault()
+    if (busy) return
+    const loginVal = new FormData(event.currentTarget).get('login')
+    setBusy(true)
+    try {
+      const res = await forgotPassword({ login: loginVal })
+      if (res) {
+        setResetLogin(String(loginVal))
+        setMaskedTarget(res.maskedWhatsapp || '')
+        setCooldown(res.cooldownSeconds || 60)
+        setStep('reset')
+      }
+    } finally { setBusy(false) }
+  }
+
+  async function handleReset(event) {
+    event.preventDefault()
+    if (busy) return
+    const fd = new FormData(event.currentTarget)
+    setBusy(true)
+    try {
+      const res = await resetPassword({ login: resetLogin, code: otpCode.trim(), newPassword: fd.get('newPassword') })
+      if (res) {
+        setStatusMessage(res.message)
+        setOtpCode('')
+        setStep('done')
+      }
+    } finally { setBusy(false) }
+  }
+
+  async function handleDispute(event) {
+    event.preventDefault()
+    if (busy) return
+    const fields = Object.fromEntries(new FormData(event.currentTarget))
+    setBusy(true)
+    try {
+      const res = await reportIdentityDispute(fields)
+      if (res) {
+        setStatusMessage(res.message)
+        setStep('done')
+      }
+    } finally { setBusy(false) }
+  }
+
+  const registerSteps = [
+    { id: 'form', num: 1, title: 'Data identitas', desc: 'Identitas kampus, WA & peran' },
+    { id: 'otp', num: 2, title: 'Verifikasi OTP WA', desc: 'Kode 6 digit berlaku 5 menit' },
+    { id: 'pending_approval', num: 3, title: 'Persetujuan admin', desc: 'Aktif setelah ditinjau admin' },
+  ]
+  const currentStepIndex = registerSteps.findIndex(s => s.id === step)
+
+  return <section className={`access-shell${register ? ' is-register' : ''}`}>
+    <aside className="access-art">
+      <div className="access-art-inner">
+        <div className="access-brand">
+          <span>FindBack</span>
+          <p>Fakultas Ilmu Komputer dan Teknologi Informasi</p>
+        </div>
+        {register && (
+          <ol className="access-steps" aria-label="Tahap pendaftaran">
+            {registerSteps.map((s, idx) => {
+              const state = idx < currentStepIndex ? 'done' : idx === currentStepIndex ? 'active' : 'upcoming'
+              return (
+                <li key={s.id} className={`access-step is-${state}`}>
+                  <span className="step-dot">{idx < currentStepIndex ? '✓' : s.num}</span>
+                  <div>
+                    <strong>{s.title}</strong>
+                    <small>{s.desc}</small>
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
+        )}
+        <div className="access-illustration">
+          <Artwork kind="kampus" label="Ilustrasi kampus"/>
+        </div>
+      </div>
+    </aside>
 
     {register && step === 'otp' ? (
       <form className="access-form" onSubmit={submitOtp}>
@@ -118,6 +202,47 @@ function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) 
           <Link className="btn alt" to="/masuk">Ke halaman Masuk</Link>
         </div>
       </div>
+    ) : !register && step === 'forgot' ? (
+      <form className="access-form" onSubmit={handleForgot}>
+        <h1>Lupa kata sandi</h1>
+        <p>Masukkan nomor identitas, email, atau nomor WhatsApp akun aktif Anda. Kode OTP 6 digit akan dikirim ke WhatsApp terdaftar.</p>
+        <label>Identitas, WhatsApp, atau email<input name="login" required/></label>
+        <button className="btn primary-access" disabled={busy}>{busy ? 'Mengirim…' : 'Kirim OTP pemulihan'} <ArrowRight size={17}/></button>
+        <button type="button" className="btn alt" onClick={() => setStep('form')}>Kembali ke Masuk</button>
+      </form>
+    ) : !register && step === 'reset' ? (
+      <form className="access-form" onSubmit={handleReset}>
+        <h1>Atur ulang kata sandi</h1>
+        <p>Masukkan kode OTP 6 digit yang dikirim ke WhatsApp <b>{maskedTarget}</b> dan kata sandi baru Anda.</p>
+        <label>Kode OTP 6 digit<input value={otpCode} onChange={e => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required/></label>
+        <label>Kata sandi baru (min. 8 karakter)<input name="newPassword" type="password" minLength={8} required/></label>
+        <button className="btn primary-access" disabled={busy || otpCode.length !== 6}>{busy ? 'Menyimpan…' : 'Simpan sandi baru'} <ArrowRight size={17}/></button>
+        <button type="button" className="btn alt" onClick={() => setStep('form')}>Batal</button>
+      </form>
+    ) : !register && step === 'dispute' ? (
+      <form className="access-form" onSubmit={handleDispute}>
+        <h1>Laporkan penyalahgunaan identitas</h1>
+        <p>Jika NIM/NIP/NIDN atau ID petugas atas nama Anda sudah dipakai orang lain, kirim laporan ini agar segera ditinjau admin.</p>
+        <label>Nama lengkap Anda<input name="reporterName" maxLength={80} required/></label>
+        <div className="field-pair">
+          <label>Jenis identitas
+            <select name="identityType" defaultValue="NIM" required>
+              {identityTypes.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>
+          </label>
+          <label>Nomor identitas<input name="identityNumber" maxLength={32} required/></label>
+        </div>
+        <label>Nomor WhatsApp aktif Anda (untuk dihubungi admin)<input name="contactWhatsapp" inputMode="tel" placeholder="08xx / 628xx / +628xx" required/></label>
+        <label>Kronologi / keterangan<textarea name="description" rows={3} maxLength={1000} placeholder="Jelaskan kronologi agar admin dapat memverifikasi." required/></label>
+        <button className="btn primary-access" disabled={busy}>{busy ? 'Mengirim…' : 'Kirim ke antrean admin'} <ArrowRight size={17}/></button>
+        <button type="button" className="btn alt" onClick={() => setStep('form')}>Kembali ke Masuk</button>
+      </form>
+    ) : !register && step === 'done' ? (
+      <div className="access-form">
+        <h1><CheckCircle2 size={24}/> Permintaan diproses</h1>
+        <p>{statusMessage}</p>
+        <button type="button" className="btn primary-access" onClick={() => setStep('form')}>Kembali ke Masuk <ArrowRight size={17}/></button>
+      </div>
     ) : (
       <form className="access-form" onSubmit={submit}>
         <h1>{register ? 'Daftar akun' : 'Masuk ke FindBack'}</h1>
@@ -125,7 +250,7 @@ function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) 
 
         {register ? <>
           <label>Nama lengkap<input name="name" autoComplete="name" maxLength={80} required/></label>
-          <div className="row">
+          <div className="field-pair">
             <label>Jenis identitas
               <select name="identityType" defaultValue="NIM" required>
                 {identityTypes.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
@@ -133,8 +258,10 @@ function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) 
             </label>
             <label>Nomor identitas<input name="identityNumber" maxLength={32} placeholder="Contoh: 241401001" required/></label>
           </div>
-          <label>Nomor WhatsApp<input name="whatsapp" inputMode="tel" placeholder="08xx / 628xx / +628xx" required/></label>
-          <label>Email (opsional)<input name="email" type="email" autoComplete="email" placeholder="nama@usu.ac.id"/></label>
+          <div className="field-pair">
+            <label>Nomor WhatsApp<input name="whatsapp" inputMode="tel" placeholder="08xx / 628xx / +628xx" required/></label>
+            <label>Email (opsional)<input name="email" type="email" autoComplete="email" placeholder="nama@usu.ac.id"/></label>
+          </div>
           <label>Peran yang diminta
             <select name="requestedRole" defaultValue="user" required>
               {requestableRoles.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
@@ -165,6 +292,12 @@ function AccessPage({ login, verifyOtp, resendOtp, catalog, register = false }) 
         )}
 
         <button className="btn primary-access" disabled={busy}>{busy ? 'Memproses…' : register ? 'Kirim OTP WhatsApp' : 'Masuk'} <ArrowRight size={17}/></button>
+        {!register && (
+          <div className="access-links">
+            <button type="button" className="link-btn" onClick={() => setStep('forgot')}>Lupa kata sandi?</button>
+            <button type="button" className="link-btn" onClick={() => setStep('dispute')}>Akun atas nama saya dipakai orang lain</button>
+          </div>
+        )}
         <p className="access-switch">{register ? 'Sudah punya akun?' : 'Belum punya akun?'} <Link to={(register ? '/masuk' : '/daftar') + (nextPath ? '?next=' + encodeURIComponent(nextPath) : '')}>{register ? 'Masuk' : 'Daftar akun'}</Link></p>
       </form>
     )}

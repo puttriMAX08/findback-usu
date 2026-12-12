@@ -25,6 +25,15 @@ export function createPublicControllers(store) {
     async resendOtp(req, res) {
       res.json(await store.resendOtp(req.body || {}, { ip: clientIp(req) }))
     },
+    async forgotPassword(req, res) {
+      res.json(await store.forgotPassword(req.body || {}, { ip: clientIp(req) }))
+    },
+    async resetPassword(req, res) {
+      res.json(await store.resetPassword(req.body || {}))
+    },
+    async reportIdentityDispute(req, res) {
+      res.status(201).json(await store.reportIdentityDispute(req.body || {}, { ip: clientIp(req) }))
+    },
   }
 }
 
@@ -33,6 +42,19 @@ export function createPrivateControllers(store) {
     async logout(req, res) {
       await store.logout(req.token)
       res.sendStatus(204)
+    },
+    async logoutAll(req, res) {
+      await store.logoutAll(req.actor)
+      res.sendStatus(204)
+    },
+    async completeProfile(req, res) {
+      res.json(await store.completeProfile(req.actor, req.body || {}))
+    },
+    async requestWhatsappChange(req, res) {
+      res.json(await store.requestWhatsappChange(req.actor, req.body || {}, { ip: clientIp(req) }))
+    },
+    async verifyWhatsappChange(req, res) {
+      res.json(await store.verifyWhatsappChange(req.actor, req.body || {}))
     },
     async create(req, res) {
       res.status(201).json(await store.create(req.actor, req.body || {}))
@@ -49,11 +71,14 @@ export function createPrivateControllers(store) {
     async reviewRegistration(req, res) {
       res.json(await store.reviewRegistration(req.actor, req.params.id, req.body || {}))
     },
+    async resolveIdentityDispute(req, res) {
+      res.json(await store.resolveIdentityDispute(req.actor, req.params.id, req.body || {}))
+    },
     async sendDirectMessage(req, res) {
       res.status(201).json(await store.sendDirectMessage(req.actor, req.params.peerId, req.body || {}))
     },
     async readDirectChat(req, res) {
-      await store.readDirectChat(req.actor, req.params.peerId)
+      await store.readDirectChat(req.actor, req.params.peerId, req.body || {})
       res.sendStatus(204)
     },
   }
