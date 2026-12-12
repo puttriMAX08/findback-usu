@@ -88,7 +88,7 @@ export default function Detail({items,role,act,staffOptions,catalog}) {
         <div className="claim-list">{it.claims.map((c,k)=><article key={c.id} className="claim-summary">
           <div className="claim-summary-body">
             <div className="claim-summary-head">
-              <Link to={'/klaim/'+id+'/chat?klaim='+c.id}>{c.mine?'Klaim saya':'Berkas klaim '+(k+1)}</Link>
+              <Link className="btn sm" to={'/klaim/'+id+'/chat?klaim='+c.id}>{c.mine?'Klaim saya':'Berkas klaim '+(k+1)}</Link>
               <span className="tag">{c.state}</span>
               {c.unread>0 && <span className="nav-badge chat-badge">{c.unread} baru</span>}
             </div>
