@@ -170,6 +170,8 @@ h1,h2{letter-spacing:-.035em}
 .cta-icon svg,.card-foot svg{stroke-width:1.7}
 .compact-action input{min-width:0}
 .compact-action button{flex:none}
+.storage-location{flex:1;min-width:0}
+.storage-location input{margin-top:6px}
 .account-line,.record-link{justify-content:space-between;padding:12px 0}
 .record-link b{flex:1}
 .record-link small{color:var(--muted);overflow-wrap:anywhere}
@@ -249,6 +251,23 @@ h1,h2{letter-spacing:-.035em}
 .chat-empty{padding:48px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--muted)}
 .compose{align-items:stretch}.compose input{min-width:0}.compose button{flex:none}
 .case-file .msg{min-width:0}.handover{border-top:3px solid #a58c48}
+.chat .msg{flex:none}
+.chat-form{display:grid;gap:7px}
+.compose .chat-attach{padding-inline:10px}
+.chat-preview{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--surface-alt);border:1px solid var(--line);border-radius:6px}
+.chat-preview img{width:64px;height:48px;object-fit:contain;border-radius:4px}
+.chat-preview small{flex:1;min-width:0;overflow-wrap:anywhere}
+.chat-image{display:block;max-width:100%;padding:0;margin:5px 0;border:0;background:none;border-radius:5px;overflow:hidden;cursor:zoom-in}
+.chat-image img{display:block;width:auto;max-width:min(100%,280px);max-height:200px;object-fit:contain}
+.chat-image-viewer{max-width:min(92vw,1000px);max-height:92vh;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:12px}
+.chat-image-viewer::backdrop{background:#153329b3}
+.chat-image-viewer form{display:flex;justify-content:flex-end;margin-bottom:8px}
+.chat-image-viewer img{display:block;max-width:100%;max-height:calc(92vh - 70px);object-fit:contain}
+.chat-error{padding:8px 10px;border:1px solid currentColor;border-radius:6px;color:#9b3730;font-size:.86rem}
+:root[data-theme=dark] .chat-error{color:#f2a7a0}
+.chat-spinner{animation:chat-spin .8s linear infinite}
+@keyframes chat-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.chat-spinner{animation:none}}
 .box .thumb{height:auto;aspect-ratio:1.8}
 .box .thumb .report-photo{object-fit:contain;background:var(--surface-alt)}
 input,select,textarea{min-width:0;max-width:100%}

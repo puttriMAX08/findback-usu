@@ -29,6 +29,11 @@ export function createPrivateControllers(store) {
       await store.act(req.actor, req.params.id, req.params.action, req.body || {})
       res.sendStatus(204)
     },
+    async messageImage(req, res) {
+      const { id, claim, message } = req.params
+      const { bytes, type } = await store.messageImage(req.actor, id, claim, message)
+      res.type(type).set('X-Content-Type-Options', 'nosniff').send(bytes)
+    },
     async activate(req, res) {
       await store.activate(req.actor, req.params.id)
       res.sendStatus(204)

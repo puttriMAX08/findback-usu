@@ -5,7 +5,7 @@ export function setSession(token) {
   else sessionStorage.removeItem(SESSION_KEY)
 }
 
-export async function request(path, { method = 'GET', body, signal } = {}) {
+export async function request(path, { method = 'GET', body, signal, responseType } = {}) {
   const token = sessionStorage.getItem(SESSION_KEY)
   const headers = {}
   if (token) headers.Authorization = 'Bearer ' + token
@@ -17,8 +17,11 @@ export async function request(path, { method = 'GET', body, signal } = {}) {
   })
   if (response.status === 204) return null
 
+  if (response.ok && responseType === 'blob') return response.blob()
   const isJson = response.headers.get('content-type')?.includes('application/json')
   const data = isJson ? await response.json() : null
-  if (!response.ok || !isJson) throw new Error(data?.error || 'Permintaan gagal.')
+  if (!response.ok || !isJson) {
+    throw Object.assign(new Error(data?.error || 'Permintaan gagal.'), { status: response.status })
+  }
   return data
 }

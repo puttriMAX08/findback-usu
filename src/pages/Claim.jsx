@@ -1,5 +1,6 @@
 import PhotoInput from '../components/PhotoInput'
 import { ItemArt } from '../components/ItemCard'
+import ClaimConversation from '../components/ClaimConversation'
 import { useEffect, useRef, useState } from 'react'
 import { Link,useNavigate,useParams,useSearchParams } from 'react-router-dom'
 
@@ -17,10 +18,10 @@ export function Claim({items,act}) {
     <PhotoInput label="Foto bukti (privat, opsional)" preview={attachment} onChange={setAttachment}/><p className="note">Jika beberapa orang mengajukan klaim, admin akan membandingkan bukti masing-masing.</p><button className="btn">Kirim klaim</button></form>
 }
 
-export function Chat({items,act}) {
+export function Chat({items,act,sendClaimMessage}) {
   const {id}=useParams(),[query]=useSearchParams(),item=items.find(i=>i.id==id)
   const claim=item?.claims.find(c=>c.id===query.get('klaim'))
-  const [text,setText]=useState(''),[reason,setReason]=useState('')
+  const [reason,setReason]=useState('')
   const markedRef=useRef('')
   useEffect(()=>{
     if(!claim || !claim.unread)return
@@ -40,9 +41,7 @@ export function Chat({items,act}) {
     <h2>Bukti pengaju</h2><p>{claim.evidence}</p>{item.secret && <p className="note">Catatan rahasia penemu · {item.secret}</p>}
     {claim.reason && <p><b>Alasan keputusan terakhir</b><br/>{claim.reason}</p>}
     {claim.appeal && <p><b>Keberatan pengaju</b><br/>{claim.appeal}</p>}
-    <h2>Chat klaim</h2><div className="chat">{!claim.messages.length && <p className="meta">Belum ada pesan.</p>}{claim.messages.map((m,k)=><div className={'msg'+((claim.mine && m.by==='Pengaju') || (item.holds && m.by==='Penyimpan') || (item.reviewer && item.arbitration && m.by==='Admin')?' me':'')} key={k}><strong>{m.by}</strong><br/>{m.text}<small className="meta">{m.time}</small></div>)}</div>
-    {!closed && <form className="compose" onSubmit={async e=>{e.preventDefault();if(await act(id,'message',{claim:claim.id,text}))setText('')}}>
-      <input aria-label="Pesan" placeholder="Tulis pesan atau minta bukti tambahan" required maxLength={1000} value={text} onChange={e=>setText(e.target.value)}/><button className="btn">Kirim pesan</button></form>}
+    <ClaimConversation key={claim.id} item={item} claim={claim} closed={closed} send={sendClaimMessage}/>
     {!closed && item.reviewer && claim.state==='Menunggu' && <section><h2>Keputusan verifikasi</h2>
       <label>Alasan berdasarkan bukti<textarea value={reason} onChange={e=>setReason(e.target.value)} maxLength={1000}/></label>
       <div className="row"><button className="btn" disabled={!reason.trim()} onClick={()=>decide('approve')}>Setujui klaim</button><button className="btn alt" disabled={!reason.trim()} onClick={()=>decide('reject')}>Tolak klaim</button></div></section>}

@@ -1,5 +1,5 @@
 import http from 'node:http'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, scryptSync } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -10,8 +10,31 @@ import { matching } from '../services/lifecycle.js'
 import { futureReportDateError, reportToday } from '../utils/reportDate.js'
 
 const credentials = id => ({login:id+'@findback.test',password:'Kampus-'+id+'-26'})
+function createTestState(){
+  const baseAccounts = [
+    { id: 'ari', name: 'Ari', role: 'user', nim: '241401001' },
+    { id: 'nia', name: 'Nia', role: 'user', nim: '241401002' },
+    { id: 'bima', name: 'Bima', role: 'user', nim: '241401003' },
+    { id: 'satpam', name: 'Satpam Fasilkom-TI', role: 'staff' },
+    { id: 'kebersihan', name: 'Petugas Kebersihan', role: 'staff' },
+    { id: 'admin', name: 'Admin kampus', role: 'admin' },
+  ]
+  const accounts = new Map(baseAccounts.map(u => [u.id, {
+    ...u, email: u.id + '@findback.test', hash: scryptSync('Kampus-' + u.id + '-26', u.id, 32),
+    active: u.id !== 'kebersihan',
+  }]))
+  const items = [
+    { id: 1, type: 'temuan', name: 'Dompet kulit hitam', cat: 'Dompet', color: 'Hitam', loc: 'Pendopo Fasilkom-TI', date: '2026-11-28', status: 'Dititipkan ke petugas', desc: 'Ditemukan di dalam area pendopo.', photo: '/foto/dompet-hitam.jpg', log: ['28 Nov 10.15 - Laporan temuan dibuat', '28 Nov 11.00 - Diterima Satpam'], author: 'ari', custodian: 'satpam', target: null, deposit: null, secret: 'Ada kartu perpustakaan dan sobekan tiket biru di saku dalam.', returned: false },
+    { id: 2, type: 'hilang', name: 'Dompet cokelat', cat: 'Dompet', color: 'Cokelat', loc: 'Ruang Kelas Fasilkom-TI', date: '2026-11-27', status: 'Dicari', desc: 'Terakhir terlihat di bangku barisan belakang.', photo: '/foto/dompet-cokelat.jpg', log: ['27 Nov 15.30 - Laporan kehilangan dibuat'], author: 'nia', custodian: null, target: null, deposit: null, secret: '', returned: false },
+    { id: 3, type: 'temuan', name: 'Kunci motor Honda', cat: 'Kunci', color: 'Hitam', loc: 'Parkiran Fasilkom-TI', date: '2026-11-29', status: 'Disimpan penemu', desc: 'Remote kunci motor hitam dengan gantungan hitam dan satu anak kunci.', photo: '/foto/kunci-motor.jpg', log: ['29 Nov 08.20 - Laporan temuan dibuat'], author: 'ari', custodian: 'ari', target: null, deposit: null, secret: 'Huruf A tergores di belakang kepala kunci.', returned: false },
+    { id: 4, type: 'hilang', name: 'Payung lipat biru', cat: 'Payung', color: 'Biru', loc: 'Ruang Kelas 106', date: '2026-11-26', status: 'Dicari', desc: 'Ada stiker kecil di gagang.', photo: '/foto/payung-biru.jpg', log: ['26 Nov 13.10 - Laporan kehilangan dibuat'], author: 'bima', custodian: null, target: null, deposit: null, secret: '', returned: false },
+    { id: 5, type: 'temuan', name: 'Kartu Tanda Mahasiswa', cat: 'Kartu', color: 'Putih', loc: 'Lab Pemrograman 2', date: '2026-11-30', status: 'Menunggu diserahkan', desc: 'Ditemukan di dekat meja aslab.', photo: '/foto/ktm.jpg', log: ['30 Nov 09.00 - Laporan temuan dibuat'], author: 'ari', custodian: 'ari', target: 'kebersihan', deposit: '123456', secret: 'Selubung kartu bertanda bintang kecil.', returned: false },
+    { id: 6, type: 'temuan', name: 'Earphone berkabel', cat: 'Elektronik', color: 'Putih', loc: 'WiFi Corner', date: '2026-11-25', status: 'Dikembalikan', desc: 'Kabel putih dengan konektor Lightning.', photo: '/foto/earphone.jpg', log: ['25 Nov 12.00 - Laporan temuan dibuat', '26 Nov 16.00 - Barang dikembalikan ke pemilik'], author: 'ari', custodian: 'ari', target: null, deposit: null, secret: '', returned: true },
+  ].map(item => ({ ...item, complaints: [], lastActivity: Date.now(), claims: [], arbitration: false, archived: false }))
+  return { accounts, sessions: new Map(), notices: [], notifiedMatches: new Set(), submissions: new Map(), directChats: [], items, sequence: 6 }
+}
 function setup(){
-  const db=createStore()
+  const db=createStore(createTestState())
   const actor=id=>db.user(db.auth('login',credentials(id)).token)
   const [finder,owner,other,staff,admin]=['ari','nia','bima','satpam','admin'].map(actor)
   const item=(u,id=3)=>db.snapshot(u).items.find(i=>i.id===id)
@@ -161,17 +184,21 @@ test('akun, aktivasi, laporan terkait, pengiriman ulang, moderasi dan reset',()=
   assert.throws(()=>db.act(admin,first.id,'archive',{reason:'Sembunyikan'}))
   db.act(admin,4,'archive',{reason:'Laporan ganda'})
   assert.equal(item(owner,4),undefined)
-  assert.equal(createStore().snapshot(null).items.length,6)
+  assert.equal(createStore(createTestState()).snapshot(null).items.length,6)
 })
 test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
   const socketPath=process.platform==='win32'?'\\\\.\\pipe\\findback-'+randomUUID():join(tmpdir(),'findback-'+randomUUID()+'.sock')
-  const server=createApi().listen(socketPath)
+  const server=createApi(createStore(createTestState())).listen(socketPath)
   try{
     await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject)})
     const call=(path,method='GET',body,token)=>new Promise((resolve,reject)=>{
       const req=http.request({socketPath,path,method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})}},res=>{
-        let data='';res.setEncoding('utf8');res.on('data',chunk=>{data+=chunk})
-        res.on('end',()=>resolve({status:res.statusCode,json:()=>JSON.parse(data)}))
+        const chunks = []
+        res.on('data', chunk => chunks.push(chunk))
+        res.on('end', () => {
+          const bytes = Buffer.concat(chunks)
+          resolve({ status: res.statusCode, headers: res.headers, bytes, json: () => JSON.parse(bytes) })
+        })
       })
       req.on('error',reject);req.end(body?JSON.stringify(body):undefined)
     })
@@ -184,11 +211,24 @@ test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
     const pub=await (await call('/state')).json()
     assert.ok(pub.catalog.categories.includes('Dompet'))
     assert.ok(pub.catalog.locations.length > 0)
+    assert.ok(pub.catalog.storageLocations.includes('Pos keamanan fakultas'))
+    assert.ok(pub.catalog.storageLocations.includes('Ruang petugas kebersihan'))
     assert.ok(pub.catalog.areas.some(area => area.id === 'lab'))
     assert.match(pub.catalog.today, /^\d{4}-\d{2}-\d{2}$/)
     assert.ok(pub.items.every(item => item.dateLabel))
     assert.equal(pub.catalog.areas[0].keys, undefined)
     assert.equal(pub.items.find(i=>i.id===3).claims.length,0)
+    const {token: staffToken} = await (await call('/sessions/login', 'POST', credentials('satpam'))).json()
+    const storage = () => call('/state', 'GET', null, staffToken)
+      .then(result => result.json().items.find(i => i.id === 1).storage)
+    const saveLocation = location => call('/items/1/storage', 'POST', {location}, staffToken)
+    const preset = pub.catalog.storageLocations[1]
+    assert.equal((await saveLocation(preset)).status, 204)
+    assert.equal(await storage(), preset)
+    assert.equal((await saveLocation('   ')).status, 400)
+    assert.equal(await storage(), preset)
+    assert.equal((await saveLocation('  Lemari inventaris lantai 2  ')).status, 204)
+    assert.equal(await storage(), 'Lemari inventaris lantai 2')
     const search = async (query, session) => {
       const result = await call('/items?' + query, 'GET', null, session)
       assert.equal(result.status, 200)
@@ -204,6 +244,43 @@ test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
     assert.equal((await call('/items/2/cancel-report','POST',{},token)).status,204)
     assert.equal((await (await call('/state')).json()).items.some(i=>i.id===2),false)
     assert.deepEqual(await search('q=Dompet%20cokelat&archive=true', token), { ids: [] })
+
+    const claim = own.items.find(i => i.id === 3).claims[0].id
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAfsAAAAASUVORK5CYII='
+    const upload = (body, actor = token) => call('/items/3/message', 'POST', {claim, ...body}, actor)
+    const login = async id => (await (await call('/sessions/login', 'POST', credentials(id))).json()).token
+    const [finderToken, otherToken, adminToken] = await Promise.all(['ari', 'bima', 'admin'].map(login))
+    const sent = {image: {data: png, type: 'image/png'}, requestId: 'gambar-pertama'}
+    assert.equal((await upload(sent, otherToken)).status, 403)
+    assert.equal((await upload({})).status, 400)
+    const mismatch = await upload({image: {data: png, type: 'image/webp'}})
+    assert.equal(mismatch.status, 400)
+    assert.equal(mismatch.json().error, 'Format gambar tidak didukung.')
+    const tooLarge = await upload({image: {data: Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64'), type: 'image/png'}})
+    assert.equal(tooLarge.status, 413)
+    assert.equal(tooLarge.json().error, 'Ukuran gambar melebihi batas maksimal 5 MB.')
+    assert.equal((await upload(sent)).status, 204)
+    assert.equal((await upload(sent)).status, 204)
+    assert.equal((await upload({...sent, requestId: 'gambar-kedua', text: 'Foto tambahan'})).status, 204)
+    const updated = (await call('/state', 'GET', null, token)).json().items.find(i => i.id === 3).claims[0]
+    assert.equal(updated.version, 2)
+    assert.deepEqual(updated.messages.map(message => message.text), ['', 'Foto tambahan'])
+    assert.ok(updated.messages.every(message => message.hasImage && !message.image && !message.requestId))
+    const path = `/items/3/claims/${claim}/messages/${updated.messages[0].id}/image`
+    const download = actor => call(path, 'GET', null, actor)
+    const image = await download(token)
+    assert.equal(image.status, 200)
+    assert.equal(image.headers['content-type'], 'image/png')
+    assert.equal(image.headers['cache-control'], 'no-store')
+    assert.equal(image.bytes.toString('base64'), png)
+    assert.equal((await download(finderToken)).status, 200)
+    assert.equal((await download()).status, 401)
+    assert.equal((await download(otherToken)).status, 404)
+    assert.equal((await download(adminToken)).status, 404)
+    assert.equal((await call('/items/3/claim', 'POST', {evidence: 'Bukti lain'}, otherToken)).status, 204)
+    assert.equal((await download(adminToken)).status, 200)
+    assert.equal((await download(otherToken)).status, 404)
+
     assert.equal((await call('/session', 'DELETE', null, token)).status, 204)
     const signedOut = await (await call('/state', 'GET', null, token)).json()
     assert.equal(signedOut.user, null)

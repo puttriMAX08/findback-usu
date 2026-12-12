@@ -15,6 +15,7 @@ export function createPrivateRoutes(store) {
   const controller = createPrivateControllers(store)
   routes.delete('/session', controller.logout)
   routes.post('/items', controller.create)
+  routes.get('/items/:id/claims/:claim/messages/:message/image', controller.messageImage)
   routes.post('/items/:id/:action', controller.act)
   routes.post('/staff/:id/activate', controller.activate)
   routes.post('/chats/:peerId/messages', controller.sendDirectMessage)

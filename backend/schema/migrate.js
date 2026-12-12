@@ -1,0 +1,28 @@
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import pg from 'pg'
+import { readServerConfig } from '../config/env.js'
+
+readServerConfig()
+
+if (!process.env.DATABASE_URL) {
+  throw new Error('DATABASE_URL belum diatur di backend/.env.')
+}
+
+const args = new Set(process.argv.slice(2))
+const withSeed = args.has('--seed')
+const files = ['001_initial.sql', '003_direct_chats.sql', '004_claim_message_images.sql', ...(withSeed ? ['002_seed.sql'] : [])]
+
+const client = new pg.Client({ connectionString: process.env.DATABASE_URL })
+await client.connect()
+
+try {
+  for (const name of files) {
+    const filePath = fileURLToPath(new URL(name, import.meta.url))
+    const sql = await readFile(filePath, 'utf8')
+    await client.query(sql)
+    console.log('Berhasil menjalankan:', name)
+  }
+} finally {
+  await client.end()
+}
