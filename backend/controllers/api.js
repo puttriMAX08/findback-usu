@@ -4,6 +4,10 @@ function clientIp(req) {
   return req.ip || req.socket?.remoteAddress || '127.0.0.1'
 }
 
+function sendJpeg(res, bytes) {
+  res.type('image/jpeg').set('X-Content-Type-Options', 'nosniff').send(bytes)
+}
+
 export function createPublicControllers(store) {
   return {
     async state(req, res) {
@@ -11,6 +15,9 @@ export function createPublicControllers(store) {
     },
     async search(req, res) {
       res.json({ ids: await store.search(req.actor, req.query) })
+    },
+    async reportPhoto(req, res) {
+      sendJpeg(res, await store.reportPhoto(req.params.id))
     },
     async session(req, res) {
       const { mode } = req.params
@@ -45,6 +52,12 @@ export function createPrivateControllers(store) {
       const { id, claim, message } = req.params
       const { bytes, type } = await store.messageImage(req.actor, id, claim, message)
       res.type(type).set('X-Content-Type-Options', 'nosniff').send(bytes)
+    },
+    async photoReview(req, res) {
+      res.json(await store.photoReview(req.actor, req.params.id))
+    },
+    async previewPhotoModeration(req, res) {
+      sendJpeg(res, await store.previewPhotoModeration(req.actor, req.params.id, req.body || {}))
     },
     async reviewRegistration(req, res) {
       res.json(await store.reviewRegistration(req.actor, req.params.id, req.body || {}))

@@ -8,6 +8,7 @@ import { digits } from '../utils/transaction.js'
 import { publicUser } from './accounts.js'
 import { services, personal, inArchive, hasTransaction, matching, canReadClaimChat } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
+import { requirePhotoAdmin, checkPhotoRevision, photoBytes, photoDataUrl, validPhotoAreas, moderatePhoto, photoModeratedNotice } from './reportPhotos.js'
 import {
   ACCOUNT_STATUS,
   MAX_RESUBMITS,
@@ -95,7 +96,8 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
       db.query(`
         SELECT id, author_id, custodian_id, linked_lost_id, type, name, category, color, location,
                to_char(incident_date, 'YYYY-MM-DD') AS incident_date,
-               description, secret_description, photo_ref, storage_location,
+               description, secret_description, photo_ref, storage_location, photo_revision, photo_review_required,
+               (moderated_photo IS NOT NULL) AS has_moderated_photo,
                report_version, last_activity_at, reminded_days, in_arbitration,
                returned, inactive, cancelled, archived, archive_reason
         FROM reports
@@ -230,6 +232,9 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
         desc: row.description,
         secret: row.secret_description,
         photo: row.photo_ref || undefined,
+        photoRevision: row.photo_revision,
+        photoReviewRequired: row.photo_review_required,
+        hasModeratedPhoto: row.has_moderated_photo,
         storage: row.storage_location || null,
         linkedLost: row.linked_lost_id || undefined,
         author: row.author_id,
@@ -809,6 +814,7 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
   }
 
   async function act(u, id, action, b) {
+    if (action === 'moderate-photo') return savePhotoModeration(u, id, b)
     const reportId = Number(id)
     check(Number.isInteger(reportId) && reportId > 0, 'Laporan tidak ditemukan.', 404)
 
@@ -854,6 +860,7 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
             i[key] = value
           }
           sets.push('report_version = report_version + 1', 'reminded_days = 0')
+          if (changes.some(([key]) => key === 'photo')) sets.push('photo_revision = photo_revision + 1', 'moderated_photo = NULL')
           await client.query(`UPDATE reports SET ${sets.join(', ')} WHERE id = $1`, values)
           await addLog(client, i.id, 'Pelapor memperbarui laporan (' + changes.map(([key]) => reportFields[key][0]).join(', ') + ')')
 
@@ -1239,6 +1246,73 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     return { bytes: Buffer.from(row.image_bytes), type: row.image_type }
   }
 
+  async function reportForPhoto(db, id, lock = false) {
+    const reportId = Number(id)
+    check(Number.isInteger(reportId) && reportId > 0 && reportId <= 2147483647, 'Foto laporan tidak tersedia.', 404)
+    const { rows } = await db.query(
+      `SELECT id, author_id, photo_ref, photo_revision, photo_review_required, moderated_photo
+       FROM reports WHERE id = $1 AND NOT archived AND NOT cancelled${lock ? ' FOR UPDATE' : ''}`,
+      [reportId],
+    )
+    check(rows[0], 'Foto laporan tidak tersedia.', 404)
+    return rows[0]
+  }
+
+  async function reportPhoto(id) {
+    const report = await reportForPhoto(pool, id)
+    if (report.moderated_photo) return Buffer.from(report.moderated_photo)
+    check(!report.photo_review_required, 'Foto publik sedang menunggu moderasi.', 404)
+    return photoBytes(report.photo_ref)
+  }
+
+  async function photoReview(actor, id) {
+    requirePhotoAdmin(actor)
+    return withTransaction(async client => {
+      const report = await reportForPhoto(client, id, true)
+      const { rows } = await client.query(
+        `SELECT m.id, m.areas, m.reason, m.moderated_at, a.name AS moderator
+         FROM report_photo_moderations m JOIN accounts a ON a.id = m.moderator_id
+         WHERE m.report_id = $1 ORDER BY m.id DESC`, [report.id],
+      )
+      const history = rows.map(({ id, areas, reason, moderated_at, moderator }) => ({ id, areas, reason, moderator, time: formatWib(moderated_at) }))
+      return {
+        original: report.photo_ref ? photoDataUrl(await photoBytes(report.photo_ref)) : undefined,
+        revision: report.photo_revision,
+        areas: report.moderated_photo ? history[0]?.areas || [] : [],
+        history,
+      }
+    })
+  }
+
+  async function previewPhotoModeration(actor, id, body) {
+    requirePhotoAdmin(actor)
+    const areas = validPhotoAreas(body.areas)
+    const report = await reportForPhoto(pool, id)
+    checkPhotoRevision(body.revision, report.photo_revision)
+    return moderatePhoto(report.photo_ref, areas)
+  }
+
+  async function savePhotoModeration(actor, id, body) {
+    requirePhotoAdmin(actor)
+    const areas = validPhotoAreas(body.areas)
+    const reason = field(body.reason, 'alasan moderasi foto', 500)
+    await withTransaction(async client => {
+      const report = await reportForPhoto(client, id, true)
+      checkPhotoRevision(body.revision, report.photo_revision)
+      const moderated = await moderatePhoto(report.photo_ref, areas)
+      await client.query(
+        `UPDATE reports SET moderated_photo = $2, photo_review_required = true, photo_revision = photo_revision + 1
+         WHERE id = $1`, [report.id, moderated],
+      )
+      await client.query(
+        `INSERT INTO report_photo_moderations (report_id, moderator_id, original_ref, areas, reason)
+         VALUES ($1, $2, $3, $4, $5)`, [report.id, actor.id, report.photo_ref, JSON.stringify(areas), reason],
+      )
+      await client.query('INSERT INTO report_logs (report_id, message) VALUES ($1, $2)', [report.id, 'Admin memoderasi foto laporan'])
+      await addNotice(client, report.author_id, report.id, photoModeratedNotice)
+    })
+  }
+
   return {
     user,
     auth,
@@ -1250,6 +1324,9 @@ export function createPgStore({ pool: providedPool, connectionString } = {}) {
     search,
     create,
     act,
+    reportPhoto,
+    photoReview,
+    previewPhotoModeration,
     messageImage,
     sendDirectMessage,
     readDirectChat,

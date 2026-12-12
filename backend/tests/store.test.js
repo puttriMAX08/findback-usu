@@ -259,15 +259,65 @@ test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
     assert.equal((await call('/items/3/edit-report','POST',{version:0,loc:'Lab'},token)).status,403)
     assert.equal((await call('/items/2/edit-report','POST',{version:0,loc:'Lab'},token)).status,204)
     assert.equal((await (await call('/state')).json()).items.find(i=>i.id===2).loc,'Lab')
-    assert.equal((await call('/items/2/cancel-report','POST',{},token)).status,204)
-    assert.equal((await (await call('/state')).json()).items.some(i=>i.id===2),false)
-    assert.deepEqual(await search('q=Dompet%20cokelat&archive=true', token), { ids: [] })
 
     const claim = own.items.find(i => i.id === 3).claims[0].id
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAfsAAAAASUVORK5CYII='
     const upload = (body, actor = token) => call('/items/3/message', 'POST', {claim, ...body}, actor)
     const login = async id => (await (await call('/sessions/login', 'POST', credentials(id))).json()).token
     const [finderToken, otherToken, adminToken] = await Promise.all(['ari', 'bima', 'admin'].map(login))
+
+    const publicPhoto = '/items/2/photo'
+    const photoReview = '/admin/reports/2/photo'
+    const moderate = (body, actor = adminToken) => call('/items/2/moderate-photo', 'POST', body, actor)
+    const review = () => call(photoReview, 'GET', null, adminToken)
+    const before = await call(publicPhoto)
+    assert.equal(before.status, 200)
+    assert.equal((await call(photoReview)).status, 401)
+    assert.equal((await call(photoReview, 'GET', null, token)).status, 403)
+    const initial = (await review()).json()
+    assert.equal(initial.original, 'data:image/jpeg;base64,' + before.bytes.toString('base64'))
+    assert.deepEqual(initial.history, [])
+    const area = {x: 0.1, y: 0.1, width: 0.4, height: 0.2}
+    const moderation = {revision: initial.revision, areas: [area], reason: 'Menutupi identitas pada foto'}
+    assert.equal((await moderate(moderation, token)).status, 403)
+    assert.equal((await moderate({...moderation, areas: [{...area, width: 2}]})).status, 400)
+    assert.equal((await moderate({...moderation, reason: ' '})).status, 400)
+    assert.equal((await call(photoReview + '/preview', 'POST', moderation, token)).status, 403)
+    const preview = await call(photoReview + '/preview', 'POST', moderation, adminToken)
+    assert.equal(preview.status, 200)
+    assert.notDeepEqual(preview.bytes, before.bytes)
+    assert.deepEqual((await call(publicPhoto)).bytes, before.bytes)
+    assert.equal((await moderate(moderation)).status, 204)
+    assert.equal((await moderate(moderation)).status, 409)
+    const after = await call(publicPhoto)
+    assert.deepEqual(after.bytes, preview.bytes)
+    assert.equal(after.headers['cache-control'], 'no-store')
+    const reviewed = (await review()).json()
+    assert.equal(reviewed.original, initial.original)
+    assert.deepEqual(reviewed.areas, [area])
+    assert.equal(reviewed.history[0].reason, moderation.reason)
+    const forOwner = (await call('/state', 'GET', null, token)).json()
+    assert.ok(forOwner.notices.some(notice => notice.item === 2 && notice.text.includes('menyamarkan')))
+    const forPublic = (await call('/state')).json()
+    assert.equal(forPublic.items.find(i => i.id === 2).photo, '/api/items/2/photo?v=1')
+    assert.ok(!JSON.stringify(forPublic).includes(moderation.reason))
+    assert.ok(!JSON.stringify(forPublic).includes(initial.original))
+
+    const replacement = 'data:image/jpeg;base64,' + (await call('/items/4/photo')).bytes.toString('base64')
+    const reportVersion = forOwner.items.find(i => i.id === 2).reportVersion
+    assert.equal((await call('/items/2/edit-report', 'POST', {version: reportVersion, photo: replacement}, token)).status, 204)
+    assert.equal((await call(publicPhoto)).status, 404)
+    const pendingPhoto = (await review()).json()
+    assert.equal(pendingPhoto.original, replacement)
+    assert.deepEqual(pendingPhoto.areas, [])
+    assert.equal(pendingPhoto.history[0].reason, moderation.reason)
+    assert.equal((await moderate({...moderation, revision: pendingPhoto.revision})).status, 204)
+    assert.equal((await call(publicPhoto)).status, 200)
+    assert.equal((await call('/items/2/cancel-report','POST',{},token)).status,204)
+    assert.equal((await (await call('/state')).json()).items.some(i=>i.id===2),false)
+    assert.deepEqual(await search('q=Dompet%20cokelat&archive=true', token), { ids: [] })
+    assert.equal((await call(publicPhoto)).status, 404)
+
     const sent = {image: {data: png, type: 'image/png'}, requestId: 'gambar-pertama'}
     assert.equal((await upload(sent, otherToken)).status, 403)
     assert.equal((await upload({})).status, 400)

@@ -71,6 +71,10 @@ export function useBackend() {
       await request('/items/' + id + '/message', { method: 'POST', body, signal: AbortSignal.timeout(60_000) })
       void refresh()
     },
+    async savePhotoModeration(id, body) {
+      await request('/items/' + id + '/moderate-photo', { method: 'POST', body })
+      await refresh()
+    },
     act: (id, action, body = {}) => mutate(() => request('/items/' + id + '/' + action, { method: 'POST', body })),
     reviewRegistration: (id, body) => mutate(() => request('/admin/registrations/' + id + '/review', { method: 'POST', body })),
     sendDirectMessage: (peerId, body) => mutate(() => request('/chats/' + peerId + '/messages', { method: 'POST', body })),

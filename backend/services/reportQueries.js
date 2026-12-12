@@ -40,7 +40,11 @@ export function createReportQueries({ accounts, items, notices, directChats = []
     const mediator=u?.role==='admin' && (i.arbitration || i.complaints.some(c=>!c.result))
     const reviewer=i.arbitration?mediator:holds
     const involved=holds || mediator
-    const {id,type,name,cat,color,loc,date,desc,log,linkedLost,photo}=i
+    const {id,type,name,cat,color,loc,date,desc,log,linkedLost}=i
+    const hasPhoto = Boolean(i.photo)
+    const moderated = Boolean(i.hasModeratedPhoto || i.moderatedPhoto)
+    const photo = hasPhoto && !i.cancelled && (!i.photoReviewRequired || moderated)
+      ? `/api/items/${id}/photo?v=${i.photoRevision || 0}` : undefined
     const related=type==='hilang'?items.filter(f=>f.linkedLost===id && canSeeReport(f,u)).map(f=>({id:f.id,name:f.name})):[]
     const linked=items.find(l=>l.id===linkedLost)
     const mode=editMode(i,u)
@@ -48,7 +52,9 @@ export function createReportQueries({ accounts, items, notices, directChats = []
     const contactPeer=contactAccount?.active ? publicUser(contactAccount) : null
     return {id,type,name,cat,color,loc,date,dateLabel:dateLabel(date,today),desc,log,linkedLost:linked && canSeeReport(linked,u)?linkedLost:undefined,photo,related,contactPeer,
       cancelled:!!i.cancelled, editMode:mode, canCancelReport:mode==='full', reportVersion:mode?(i.reportVersion || 0):undefined,
-      editSecret:mode==='full'?i.secret:undefined,
+      editSecret:mode==='full'?i.secret:undefined, hasReportPhoto:mode==='full'?hasPhoto:undefined,
+      photoModeration:u?.role==='admin' && !i.cancelled && (hasPhoto || i.photoReviewRequired)
+        ? {hasPhoto, moderated, pending:hasPhoto && i.photoReviewRequired && !moderated} : undefined,
       inArchive:inArchive(i), inactive:!!i.inactive, service:services[i.target || i.custodian]?.name,
       storage:holds || mediator ? i.storage || services[i.custodian]?.location : undefined,
       canComplain:personal(u) && i.returned && i.type==='temuan' && !i.complaints.some(c=>c.actor===me),

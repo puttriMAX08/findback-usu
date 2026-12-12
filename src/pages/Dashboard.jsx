@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Plus, ChevronRight, AlertTriangle } from 'lucide-react'
 import { Need, CatIcon } from '../components/Layout'
+import PhotoModeration from '../components/PhotoModeration'
 
 function ItemName({item}) {
   return <Link className="item-name" to={'/barang/'+item.id}><span className="mini-art">{item.photo?<img src={item.photo} alt=""/>:<CatIcon cat={item.cat} size={20}/>}</span><span><b>{item.name}</b><small>{item.loc}</small></span></Link>
@@ -93,8 +94,9 @@ function RegistrationCard({ reg, reviewRegistration }) {
   </article>
 }
 
-export function Admin({role,items,registrations=[],reviewRegistration,act}) {
+export function Admin({role,items,registrations=[],reviewRegistration,act,savePhotoModeration}) {
   const [regTab, setRegTab] = useState('PENDING_APPROVAL')
+  const [editingPhoto, setEditingPhoto] = useState(null)
   const complaints=items.filter(i=>i.complaints.some(c=>!c.result))
   const disputes=items.filter(i=>i.arbitration && i.claims.some(c=>c.state==='Menunggu'))
   const pendingApproval = registrations.filter(r => r.status === 'PENDING_APPROVAL')
@@ -129,6 +131,16 @@ export function Admin({role,items,registrations=[],reviewRegistration,act}) {
       <section className="box"><h2>Pengaduan pengembalian</h2>{complaints.length?complaints.map(i=><p key={i.id}><Link to={'/barang/'+i.id}>{i.name}</Link> · Menunggu pemeriksaan</p>):<p>Belum ada pengaduan terbuka.</p>}</section>
     </div>
     <section className="box moderation"><h2>Moderasi laporan</h2>{items.map(i=><article className="inventory-row" key={i.id}><ItemName item={i}/><span className="stock-status">{i.status}</span>
-      {i.canArchive && <form className="compact-action" onSubmit={e=>{e.preventDefault();act(i.id,'archive',{reason:new FormData(e.currentTarget).get('reason')})}}><input name="reason" required placeholder="Alasan moderasi" aria-label={'Alasan mengarsipkan '+i.name}/><button className="btn alt sm">Arsipkan</button></form>}</article>)}</section>
+      <div className="report-moderation-actions">
+        {i.photoModeration && <div className="row">
+          <button type="button" className="btn alt sm" aria-label={`Moderasi foto ${i.name}`} onClick={() => setEditingPhoto(i)}>
+            {i.photoModeration.hasPhoto ? 'Moderasi foto' : 'Riwayat foto'}
+          </button>
+          {i.photoModeration.moderated && <small className="meta">Foto dimoderasi</small>}
+          {i.photoModeration.pending && <small className="meta">Foto menunggu moderasi</small>}
+        </div>}
+        {i.canArchive && <form className="compact-action" onSubmit={e=>{e.preventDefault();act(i.id,'archive',{reason:new FormData(e.currentTarget).get('reason')})}}><input name="reason" required placeholder="Alasan moderasi" aria-label={'Alasan mengarsipkan '+i.name}/><button className="btn alt sm">Arsipkan</button></form>}
+      </div></article>)}</section>
+    {editingPhoto && <PhotoModeration key={editingPhoto.id} item={editingPhoto} onSave={savePhotoModeration} onClose={() => setEditingPhoto(null)}/>}
   </Need>
 }

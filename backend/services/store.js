@@ -7,6 +7,7 @@ import { createAccountsService } from './accounts.js'
 import { services, personal, inArchive, updateDeadlines, hasTransaction, canReadClaimChat } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
 import { isAccountActive } from '../utils/registration.js'
+import { requirePhotoAdmin, checkPhotoRevision, photoBytes, photoDataUrl, validPhotoAreas, moderatePhoto, photoModeratedNotice } from './reportPhotos.js'
 
 const APPEAL_WINDOW_MS = 2 * 60_000 // Durasi singkat khusus simulasi kelas.
 const limitedFields = ['loc', 'desc']
@@ -65,6 +66,10 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     const changes=keys.map(key=>[key,reportFields[key][1](b[key],i.type)]).filter(([key,value])=>i[key]!==value)
     if(!changes.length)return
     Object.assign(i,Object.fromEntries(changes))
+    if (changes.some(([key]) => key === 'photo')) {
+      i.photoRevision = (i.photoRevision || 0) + 1
+      i.moderatedPhoto = undefined
+    }
     i.reportVersion=(i.reportVersion || 0)+1
     i.reminded=0
     record(i,'Pelapor memperbarui laporan ('+changes.map(([key])=>reportFields[key][0]).join(', ')+')')
@@ -78,6 +83,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     notifyMatches(i)
   }
   function act(u,id,action,b) {
+    if (action === 'moderate-photo') return savePhotoModeration(u, id, b)
     sweep()
     allow(isAccountActive(u))
     const i=items.find(i=>i.id===Number(id) && !i.archived && !i.cancelled)
@@ -210,6 +216,31 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     for(const recipient of new Set([c.actor,i.author,i.custodian]))notify(recipient,i,'Serah terima selesai.')
   }
 
+  function reportForPhoto(id) {
+    const item = items.find(entry => entry.id === Number(id) && !entry.archived && !entry.cancelled)
+    check(item, 'Foto laporan tidak tersedia.', 404)
+    return item
+  }
+
+  async function savePhotoModeration(actor, id, body) {
+    requirePhotoAdmin(actor)
+    const item = reportForPhoto(id)
+    checkPhotoRevision(body.revision, item.photoRevision || 0)
+    const reason = field(body.reason, 'alasan moderasi foto', 500)
+    const areas = validPhotoAreas(body.areas)
+    const original = item.photo
+    const moderated = await moderatePhoto(original, areas)
+    reportForPhoto(id)
+    checkPhotoRevision(body.revision, item.photoRevision || 0)
+    item.photoRevision = (item.photoRevision || 0) + 1
+    item.photoReviewRequired = true
+    item.moderatedPhoto = moderated
+    const history = item.photoModerationHistory ||= []
+    history.unshift({ id: randomUUID(), original, areas, reason, moderator: actor.name, time: timestamp() })
+    item.log.push(timestamp() + ' — Admin memoderasi foto laporan')
+    notify(item.author, item, photoModeratedNotice)
+  }
+
   function sendDirectMessage(u, peerId, b = {}) {
     allow(isAccountActive(u))
     const peer = accounts.get(peerId)
@@ -248,6 +279,27 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     ...createAccountsService(state),
     create,
     act,
+    async reportPhoto(id) {
+      const item = reportForPhoto(id)
+      if (item.moderatedPhoto) return item.moderatedPhoto
+      check(!item.photoReviewRequired, 'Foto publik sedang menunggu moderasi.', 404)
+      return photoBytes(item.photo)
+    },
+    async photoReview(actor, id) {
+      requirePhotoAdmin(actor)
+      const item = reportForPhoto(id)
+      const history = (item.photoModerationHistory || []).map(({ id, areas, reason, moderator, time }) => ({ id, areas, reason, moderator, time }))
+      const revision = item.photoRevision || 0
+      const areas = item.moderatedPhoto ? history[0].areas : []
+      const original = item.photo ? photoDataUrl(await photoBytes(item.photo)) : undefined
+      return { original, revision, areas, history }
+    },
+    async previewPhotoModeration(actor, id, body) {
+      requirePhotoAdmin(actor)
+      const item = reportForPhoto(id)
+      checkPhotoRevision(body.revision, item.photoRevision || 0)
+      return moderatePhoto(item.photo, validPhotoAreas(body.areas))
+    },
     sendDirectMessage,
     readDirectChat,
     messageImage(u, id, claimId, messageId) {
