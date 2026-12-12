@@ -36,7 +36,7 @@ import {
   verifyOtpCode,
   verifyPassword,
 } from '../utils/registration.js'
-import { WA_TEMPLATES } from '../config/waTemplates.js'
+import { WA_TEMPLATES, isKtmReport } from '../config/waTemplates.js'
 import { createPgWaOutbox } from './waOutbox.js'
 
 const APPEAL_WINDOW_MS = 2 * 60_000
@@ -1229,6 +1229,37 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       }
       await notifyMatches(client, state, createdReport)
 
+      if (isKtmReport(createdReport)) {
+        const authorAcc = state.accounts.get(u.id)
+        if (authorAcc?.whatsapp) {
+          setImmediate(() => {
+            void outbox.enqueue({
+              recipientId: u.id,
+              whatsapp: authorAcc.whatsapp,
+              eventType: 'ktm_hint',
+              params: [createdReport.name],
+              internalPath: `/barang/${reportId}`,
+              idempotencyKey: `ktm:${reportId}`,
+            })
+          })
+        }
+      }
+      if (target) {
+        const targetAcc = state.accounts.get(target)
+        if (targetAcc?.whatsapp) {
+          setImmediate(() => {
+            void outbox.enqueue({
+              recipientId: target,
+              whatsapp: targetAcc.whatsapp,
+              eventType: 'deposit_reminder',
+              params: [createdReport.name],
+              internalPath: '/petugas',
+              idempotencyKey: `deposit:${reportId}:${target}`,
+            })
+          })
+        }
+      }
+
       if (linkedLost) {
         await client.query('UPDATE reports SET reminded_days = 0 WHERE id = $1', [linkedLost.id])
         await addLog(client, linkedLost.id, 'Laporan temuan terkait ditambahkan')
@@ -1629,6 +1660,19 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const countRes = await client.query('SELECT count(*)::int AS total FROM direct_messages WHERE chat_id = $1', [chatId])
       const readCol = u.id === participantA ? 'last_read_a' : 'last_read_b'
       await client.query(`UPDATE direct_chats SET ${readCol} = $2 WHERE id = $1`, [chatId, countRes.rows[0].total])
+
+      const peerWa = await client.query('SELECT whatsapp FROM accounts WHERE id = $1', [peerId])
+      if (peerWa.rows[0]?.whatsapp) {
+        setImmediate(() => {
+          void outbox.enqueue({
+            recipientId: peerId,
+            whatsapp: peerWa.rows[0].whatsapp,
+            eventType: 'chat_message',
+            params: [itemId ? `laporan #${itemId}` : 'percakapan langsung'],
+            internalPath: `/chat?akun=${u.id}${itemId ? '&barang=' + itemId : ''}`,
+          })
+        })
+      }
 
       return {
         id: msgId,
