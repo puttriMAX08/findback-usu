@@ -93,8 +93,8 @@ function ReportForm({ role, item, items = [], type, create, act, staffOptions, c
           <div className="field-pair"><label>Kategori<select disabled={!fullEdit} value={f.cat} onChange={set('cat')}>{categories.map(c=><option key={c}>{c}</option>)}</select></label>
           <label>Warna<input required disabled={!fullEdit} value={f.color} onChange={set('color')}/></label></div>
           <label>Deskripsi publik<textarea rows="2" value={f.desc} onChange={set('desc')}/></label>
-          {fullEdit && <PhotoInput label={original?.photo ? 'Ganti foto barang (opsional)' : 'Foto barang (opsional)'} preview={removePhoto ? '' : original?.photo} onChange={setPhoto}/>}
-          {fullEdit && original?.photo && !photo && <label className="inline"><input type="checkbox" checked={removePhoto} onChange={e=>setRemovePhoto(e.target.checked)}/>Hapus foto barang saat menyimpan</label>}
+          {fullEdit && <PhotoInput label={original?.hasReportPhoto ? 'Ganti foto barang (opsional)' : 'Foto barang (opsional)'} preview={removePhoto ? '' : original?.photo} onChange={setPhoto}/>}
+          {fullEdit && original?.hasReportPhoto && !photo && <label className="inline"><input type="checkbox" checked={removePhoto} onChange={e=>setRemovePhoto(e.target.checked)}/>Hapus foto barang saat menyimpan</label>}
         </fieldset>
         <fieldset><legend>Tempat dan waktu</legend><div className="field-pair">
           <label>{found?'Lokasi ditemukan':'Lokasi terakhir'}<select value={lokPilih} onChange={e=>setLokPilih(e.target.value)}>{locations.map(l=><option key={l}>{l}</option>)}<option value="lain">Lokasi lain</option></select></label>

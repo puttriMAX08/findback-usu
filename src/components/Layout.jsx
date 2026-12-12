@@ -2,16 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { Menu, ArrowUpRight, BookOpen, X, Landmark, PackageSearch, LogIn, Bell, MessageSquare, User, LogOut, Wallet, Key, CreditCard, Smartphone, Umbrella, Package, GlassWater, Laptop, Shirt, Moon, Sun } from 'lucide-react'
 
-const icons = { Dompet: Wallet, Kunci: Key, Kartu: CreditCard, Elektronik: Smartphone, Payung: Umbrella, 'Botol Minum': GlassWater, 'Laptop & Aksesori': Laptop, 'Jaket & Almamater': Shirt, Lainnya: Package }
+const icons = { Dompet: Wallet, Kunci: Key, Kartu: CreditCard, Elektronik: Smartphone, Payung: Umbrella, 'Botol Minum': GlassWater, 'Laptop & Aksesori': Laptop, 'Jaket & Almamater': Shirt, Buku: BookOpen, Lainnya: Package }
 export const CatIcon = ({ cat, size = 32 }) => { const Icon = icons[cat] || Package; return <Icon size={size} /> }
 export const roles = { user: 'Mahasiswa', staff: 'Petugas', admin: 'Admin' }
 
-export function Navbar({ role, user, logout, notices = [], matches = [], chatUnread = 0 }) {
+export function Navbar({ role, user, logout, unreadNotices = 0, matches = [], chatUnread = 0 }) {
   const nav = useNavigate()
   const [open,setOpen] = useState(false)
   const [dark,setDark] = useState(()=>localStorage.getItem('findback-theme')==='dark')
   const guide = useRef(null)
-  const alertCount = notices.length + matches.length
+  const alertCount = unreadNotices + matches.length
   useEffect(()=>{
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     localStorage.setItem('findback-theme', dark ? 'dark' : 'light')

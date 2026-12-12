@@ -4,67 +4,69 @@ import { Bell, ImagePlus, MessageSquare, Send } from 'lucide-react'
 import { CatIcon, Need, roles } from '../components/Layout'
 import PhotoInput from '../components/PhotoInput'
 
-function Avatar({ name }) {
-  return <span className="chat-avatar" aria-hidden="true">{(name || '?').slice(0, 1).toUpperCase()}</span>
-}
-
 function ItemMini({ item }) {
+  if (!item) return null
   return <span className="mini-art">
     {item.photo ? <img src={item.photo} alt={item.name}/> : <CatIcon cat={item.cat} size={20}/>}
   </span>
 }
 
-export default function ChatCenter({ role, items = [], chatPeers = [], directChats = [], chatUnread = 0, sendDirectMessage, readDirectChat }) {
+export default function ChatCenter({ role, items = [], directChats = [], chatUnread = 0, sendDirectMessage, readDirectChat }) {
   const [params, setParams] = useSearchParams()
   const queryPeer = params.get('akun') || ''
-  const queryItem = params.get('barang') || ''
-  const [selectedPeer, setSelectedPeer] = useState(queryPeer)
+  const queryItem = Number(params.get('barang')) || 0
+  const [selected, setSelected] = useState(() => (queryPeer && queryItem ? { peerId: queryPeer, itemId: queryItem } : null))
   const [text, setText] = useState('')
   const [attachment, setAttachment] = useState()
   const [showPhoto, setShowPhoto] = useState(false)
   const [busy, setBusy] = useState(false)
   const markedRef = useRef('')
 
+  const contactableReports = items.filter(item => !item.inArchive && !item.cancelled && item.contactPeer)
   const claimThreads = items.flatMap(item => item.claims.map((claim, index) => ({ item, claim, index })))
   const unreadDirect = directChats.filter(chat => chat.unread > 0)
   const unreadClaims = claimThreads.filter(({ claim }) => claim.unread > 0)
 
-  const activePeerId = selectedPeer || queryPeer || unreadDirect[0]?.peer.id || directChats[0]?.peer.id || ''
-  const activeChat = directChats.find(chat => chat.peer.id === activePeerId) || null
-  const activePeer = activeChat?.peer || chatPeers.find(peer => peer.id === activePeerId) || null
-  const linkedItemId = activeChat?.itemId || (queryItem ? Number(queryItem) : null)
-  const linkedItem = linkedItemId ? items.find(item => item.id === linkedItemId) : null
+  const fallbackChat = unreadDirect[0] || directChats[0] || null
+  const activePeerId = selected?.peerId || queryPeer || fallbackChat?.peer.id || ''
+  const activeItemId = selected?.itemId || queryItem || fallbackChat?.itemId || 0
+
+  const activeChat = directChats.find(chat => chat.peer.id === activePeerId && chat.itemId === activeItemId) || null
+  const linkedItem = activeItemId ? items.find(item => item.id === activeItemId) || null : null
+  const activePeer = activeChat?.peer || (linkedItem?.contactPeer?.id === activePeerId ? linkedItem.contactPeer : null)
 
   useEffect(() => {
-    if (queryPeer) setSelectedPeer(queryPeer)
-  }, [queryPeer])
+    if (queryPeer && queryItem) setSelected({ peerId: queryPeer, itemId: queryItem })
+  }, [queryPeer, queryItem])
 
   useEffect(() => {
     if (!activeChat || activeChat.unread <= 0) return
-    const key = `${activeChat.peer.id}:${activeChat.messages.length}`
+    const key = `${activeChat.peer.id}:${activeChat.itemId}:${activeChat.messages.length}`
     if (markedRef.current === key) return
     markedRef.current = key
-    readDirectChat(activeChat.peer.id)
+    readDirectChat(activeChat.peer.id, activeChat.itemId)
   }, [activeChat, readDirectChat])
 
-  function choosePeer(peerId) {
-    setSelectedPeer(peerId)
-    const next = {}
-    if (peerId) next.akun = peerId
-    if (queryItem) next.barang = queryItem
-    setParams(next, { replace: true })
+  function chooseThread(peerId, itemId) {
+    if (!peerId || !itemId) {
+      setSelected(null)
+      setParams({}, { replace: true })
+      return
+    }
+    setSelected({ peerId, itemId })
+    setParams({ akun: peerId, barang: String(itemId) }, { replace: true })
   }
 
   async function submit(event) {
     event.preventDefault()
-    if (!activePeer || busy) return
+    if (!activePeer || !linkedItem || busy) return
     if (!text.trim() && !attachment) return
     setBusy(true)
     try {
       const ok = await sendDirectMessage(activePeer.id, {
         text: text.trim() || undefined,
         attachment,
-        itemId: linkedItem?.id,
+        itemId: linkedItem.id,
       })
       if (ok) {
         setText('')
@@ -76,11 +78,18 @@ export default function ChatCenter({ role, items = [], chatPeers = [], directCha
     }
   }
 
+  const selectValue = activePeerId && activeItemId ? `${activeItemId}:${activePeerId}` : ''
+  const peerRoleLabel = linkedItem
+    ? (linkedItem.type === 'hilang'
+      ? (linkedItem.owner === 'saya' ? 'Penemu / responden' : 'Pelapor kehilangan')
+      : (linkedItem.holds ? 'Penanya / calon pemilik' : 'Penyimpan laporan'))
+    : ''
+
   return <Need role={role} roles={['user', 'staff', 'admin']}>
     <header className="workspace-head">
       <div>
-        <h1>Chat sesama akun</h1>
-        <p>Kirim pesan antar pengguna Fasilkom-TI atau buka percakapan klaim barang.</p>
+        <h1>Chat laporan &amp; kehilangan</h1>
+        <p>Hubungi pemilik laporan temuan atau pelapor barang yang kehilangan.</p>
       </div>
       {chatUnread > 0 && <span className="chat-notif-pill" role="status"><Bell size={15}/> {chatUnread} pesan belum dibaca</span>}
     </header>
@@ -89,12 +98,15 @@ export default function ChatCenter({ role, items = [], chatPeers = [], directCha
       <section className="box chat-notif-box" aria-label="Notifikasi chat">
         <h2>Notifikasi pesan baru</h2>
         <div className="chat-notif-list">
-          {unreadDirect.map(chat => (
-            <button key={chat.id} type="button" className="chat-notif-item" onClick={() => choosePeer(chat.peer.id)}>
-              <span><b>{chat.peer.name}</b> ({roles[chat.peer.role]}) · {chat.messages.at(-1)?.text || 'Mengirim foto'}</span>
-              <span className="nav-badge chat-badge">{chat.unread} baru</span>
-            </button>
-          ))}
+          {unreadDirect.map(chat => {
+            const chatItem = items.find(i => i.id === chat.itemId)
+            return (
+              <button key={chat.id} type="button" className="chat-notif-item" onClick={() => chooseThread(chat.peer.id, chat.itemId)}>
+                <span><b>{chatItem?.name || 'Laporan #' + chat.itemId}</b> · {chat.peer.name}: {chat.messages.at(-1)?.text || 'Mengirim foto'}</span>
+                <span className="nav-badge chat-badge">{chat.unread} baru</span>
+              </button>
+            )
+          })}
           {unreadClaims.map(({ item, claim }) => (
             <Link key={claim.id} className="chat-notif-item" to={'/klaim/' + item.id + '/chat?klaim=' + claim.id}>
               <span><b>Klaim {item.name}</b> · {claim.messages.at(-1)?.text || 'Pesan baru'}</span>
@@ -107,32 +119,39 @@ export default function ChatCenter({ role, items = [], chatPeers = [], directCha
 
     <div className="chat-hub">
       <aside className="box chat-sidebar">
-        <label className="chat-start-label">Mulai chat dengan akun
-          <select value={activePeerId} onChange={e => choosePeer(e.target.value)}>
-            <option value="">Pilih akun tujuan…</option>
-            {chatPeers.map(peer => (
-              <option key={peer.id} value={peer.id}>{peer.name} ({roles[peer.role]})</option>
+        <label className="chat-start-label">Hubungi pemilik atau pelapor laporan
+          <select value={contactableReports.some(i => `${i.id}:${i.contactPeer.id}` === selectValue) ? selectValue : ''} onChange={e => {
+            const [itemId, peerId] = e.target.value.split(':')
+            chooseThread(peerId || '', Number(itemId) || 0)
+          }}>
+            <option value="">Pilih laporan barang…</option>
+            {contactableReports.map(item => (
+              <option key={item.id} value={`${item.id}:${item.contactPeer.id}`}>
+                [{item.type === 'hilang' ? 'Hilang' : 'Temuan'}] {item.name} — {item.contactPeer.name}
+              </option>
             ))}
           </select>
         </label>
 
         <section className="chat-group">
-          <h2>Percakapan akun</h2>
+          <h2>Chat laporan aktif</h2>
           {directChats.length ? directChats.map(chat => {
+            const chatItem = items.find(i => i.id === chat.itemId)
             const last = chat.messages.at(-1)
+            const isSelected = chat.peer.id === activePeerId && chat.itemId === activeItemId
             return (
-              <button key={chat.id} type="button" className={'chat-thread' + (chat.peer.id === activePeerId ? ' is-active' : '')} onClick={() => choosePeer(chat.peer.id)}>
-                <Avatar name={chat.peer.name}/>
+              <button key={chat.id} type="button" className={'chat-thread' + (isSelected ? ' is-active' : '')} onClick={() => chooseThread(chat.peer.id, chat.itemId)}>
+                <ItemMini item={chatItem}/>
                 <span className="chat-thread-body">
                   <span className="chat-thread-top">
-                    <b>{chat.peer.name}</b>
+                    <b>{chatItem?.name || 'Laporan #' + chat.itemId}</b>
                     {chat.unread > 0 && <span className="nav-badge chat-badge">{chat.unread}</span>}
                   </span>
-                  <small>{last ? (last.mine ? 'Kamu: ' : '') + (last.text || 'Foto terlampir') : 'Belum ada pesan'}</small>
+                  <small>{chat.peer.name} · {last ? (last.mine ? 'Kamu: ' : '') + (last.text || 'Foto terlampir') : 'Belum ada pesan'}</small>
                 </span>
               </button>
             )
-          }) : <p className="meta">Belum ada percakapan langsung.</p>}
+          }) : <p className="meta">Belum ada percakapan laporan.</p>}
         </section>
 
         <section className="chat-group">
@@ -153,25 +172,23 @@ export default function ChatCenter({ role, items = [], chatPeers = [], directCha
       </aside>
 
       <section className="box chat-room">
-        {activePeer ? <>
+        {activePeer && linkedItem ? <>
           <header className="chat-room-head">
-            <Avatar name={activePeer.name}/>
+            <span className="chat-avatar" aria-hidden="true">{activePeer.name.slice(0, 1).toUpperCase()}</span>
             <div>
               <h2>{activePeer.name}</h2>
-              <small className="meta">{roles[activePeer.role]}</small>
+              <small className="meta">{peerRoleLabel} · {roles[activePeer.role]}</small>
             </div>
           </header>
 
-          {linkedItem && (
-            <Link className="chat-linked-item" to={'/barang/' + linkedItem.id}>
-              <ItemMini item={linkedItem}/>
-              <span><b>{linkedItem.name}</b><small>{linkedItem.loc} · {linkedItem.status}</small></span>
-            </Link>
-          )}
+          <Link className="chat-linked-item" to={'/barang/' + linkedItem.id}>
+            <ItemMini item={linkedItem}/>
+            <span><b>[{linkedItem.type === 'hilang' ? 'Hilang' : 'Temuan'}] {linkedItem.name}</b><small>{linkedItem.loc} · {linkedItem.status}</small></span>
+          </Link>
 
           <div className="chat chat-room-messages">
             {!activeChat?.messages.length ? (
-              <p className="meta">Mulai percakapan dengan {activePeer.name}.</p>
+              <p className="meta">Mulai percakapan terkait {linkedItem.name} dengan {activePeer.name}.</p>
             ) : activeChat.messages.map(m => (
               <div key={m.id} className={'msg' + (m.mine ? ' me' : '')}>
                 <strong>{m.mine ? 'Kamu' : m.byName}</strong>
@@ -195,8 +212,8 @@ export default function ChatCenter({ role, items = [], chatPeers = [], directCha
         </> : (
           <div className="empty chat-empty">
             <MessageSquare size={32}/>
-            <h3>Pilih akun untuk mulai chat</h3>
-            <p className="meta">Pilih akun dari daftar sebelah kiri atau mulai percakapan baru.</p>
+            <h3>Pilih laporan untuk mulai chat</h3>
+            <p className="meta">Pilih laporan barang hilang atau temuan di sebelah kiri untuk menghubungi pelapor atau penyimpan barang.</p>
           </div>
         )}
       </section>

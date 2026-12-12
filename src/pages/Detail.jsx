@@ -78,9 +78,9 @@ export default function Detail({items,role,act,staffOptions,catalog}) {
         {approvedClaim && <Link className="btn" to={'/serah-terima/'+id}>Lanjut ke serah terima</Link>}
         {it.canClaim && <Link className="btn" to={'/klaim/'+id}>Ajukan klaim</Link>}
         {!role && it.type==='temuan' && it.status!=='Dikembalikan' && <Link className="btn" to={'/masuk?next='+encodeURIComponent('/klaim/'+id)}>Masuk untuk klaim</Link>}
-        {it.type==='hilang' && !it.inArchive && (role==='user' || role==='staff') && <Link className="btn alt" to={'/lapor/temuan?hilang='+id}>Saya menemukan barang ini</Link>}
+        {it.type==='hilang' && !it.inArchive && it.owner!=='saya' && (role==='user' || role==='staff') && <Link className="btn alt" to={'/lapor/temuan?hilang='+id}>Saya menemukan barang ini</Link>}
         {!role && it.type==='hilang' && !it.inArchive && <Link className="btn alt" to={'/masuk?next='+encodeURIComponent('/lapor/temuan?hilang='+id)}>Masuk jika menemukan barang ini</Link>}
-        {it.contactPeer && <Link className="btn alt" to={'/chat?akun='+encodeURIComponent(it.contactPeer.id)+'&barang='+id}>Chat {it.contactPeer.name}</Link>}
+        {it.contactPeer && !it.inArchive && <Link className="btn alt" to={'/chat?akun='+encodeURIComponent(it.contactPeer.id)+'&barang='+id}>{it.type==='hilang'?'Chat pelapor kehilangan':'Chat penyimpan laporan'} ({it.contactPeer.name})</Link>}
         {it.receive && <Link className="btn" to="/petugas">Konfirmasi titipan</Link>}
       </div>
       <ReportActions item={it} act={act}/></div>
@@ -88,7 +88,7 @@ export default function Detail({items,role,act,staffOptions,catalog}) {
         <div className="claim-list">{it.claims.map((c,k)=><article key={c.id} className="claim-summary">
           <div className="claim-summary-body">
             <div className="claim-summary-head">
-              <Link to={'/klaim/'+id+'/chat?klaim='+c.id}>{c.mine?'Klaim saya':'Berkas klaim '+(k+1)}</Link>
+              <Link className="btn sm" to={'/klaim/'+id+'/chat?klaim='+c.id}>{c.mine?'Klaim saya':'Berkas klaim '+(k+1)}</Link>
               <span className="tag">{c.state}</span>
               {c.unread>0 && <span className="nav-badge chat-badge">{c.unread} baru</span>}
             </div>

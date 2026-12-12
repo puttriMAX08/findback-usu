@@ -6,7 +6,7 @@ import { Artwork } from '../assets/Artwork'
 export function ItemArt({item}) {
   const kind = item.cat === 'Dompet' && item.color?.toLowerCase() === 'cokelat' ? 'Dompet cokelat' : item.cat
   return <div className={'thumb tone-' + (item.id % 6)}>
-    {item.photo ? <img className="report-photo" alt={item.name} src={item.photo}/> : ['Dompet','Kunci','Kartu','Elektronik','Payung','Botol Minum'].includes(item.cat)
+    {item.photo ? <img className="report-photo" alt={item.name} src={item.photo}/> : ['Dompet','Kunci','Kartu','Elektronik','Payung','Botol Minum','Buku'].includes(item.cat)
       ? <Artwork kind={kind} label={'Ilustrasi kategori ' + item.cat}/> : <CatIcon cat={item.cat} size={48}/>}
     <span className={'tag ' + item.type}>{item.type === 'hilang' ? 'Hilang' : 'Temuan'}</span>
   </div>

@@ -44,27 +44,64 @@ export function useBackend() {
 
   const login = (mode, body) => mutate(async () => {
     const result = await request('/sessions/' + mode, { method: 'POST', body })
-    setSession(result.token)
-    return result.user
+    if (result?.token) {
+      setSession(result.token)
+      return result.user
+    }
+    return result
   })
+  const verifyOtp = body => mutate(() => request('/sessions/otp/verify', { method: 'POST', body }))
+  const resendOtp = body => mutate(() => request('/sessions/otp/resend', { method: 'POST', body }))
+  const forgotPassword = body => mutate(() => request('/sessions/password/forgot', { method: 'POST', body }))
+  const resetPassword = body => mutate(() => request('/sessions/password/reset', { method: 'POST', body }))
+  const reportIdentityDispute = body => mutate(() => request('/sessions/identity-dispute', { method: 'POST', body }))
+  const completeProfile = body => mutate(() => request('/profile/complete', { method: 'POST', body }))
+  const requestWhatsappChange = body => mutate(() => request('/profile/whatsapp/request', { method: 'POST', body }))
+  const verifyWhatsappChange = body => mutate(async () => {
+    const res = await request('/profile/whatsapp/verify', { method: 'POST', body })
+    setSession(null)
+    return res
+  })
+  const updateNotificationPreferences = preferences => mutate(() => request('/profile/notification-preferences', { method: 'POST', body: { preferences } }))
+  const markNotificationsRead = () => mutate(() => request('/notifications/read', { method: 'POST' }))
   const logout = () => mutate(async () => {
     await request('/session', { method: 'DELETE' })
+    setSession(null)
+  })
+  const logoutAll = () => mutate(async () => {
+    await request('/sessions', { method: 'DELETE' })
     setSession(null)
   })
 
   return {
     ...data,
     items: data?.items || [],
-    chatPeers: data?.chatPeers || [],
+    registrations: data?.registrations || [],
+    identityDisputes: data?.identityDisputes || [],
     directChats: data?.directChats || [],
     chatUnread: data?.chatUnread || 0,
+    unreadNotices: data?.unreadNotices || 0,
+    notificationPrefs: data?.notificationPrefs || [],
     role: data?.user?.role,
     ready: Boolean(data),
-    error, setError, login, logout,
+    error, setError, login, verifyOtp, resendOtp,
+    forgotPassword, resetPassword, reportIdentityDispute,
+    completeProfile, requestWhatsappChange, verifyWhatsappChange,
+    updateNotificationPreferences, markNotificationsRead,
+    logout, logoutAll,
     create: body => mutate(() => request('/items', { method: 'POST', body })),
+    async sendClaimMessage(id, body) {
+      await request('/items/' + id + '/message', { method: 'POST', body, signal: AbortSignal.timeout(60_000) })
+      void refresh()
+    },
+    async savePhotoModeration(id, body) {
+      await request('/items/' + id + '/moderate-photo', { method: 'POST', body })
+      await refresh()
+    },
     act: (id, action, body = {}) => mutate(() => request('/items/' + id + '/' + action, { method: 'POST', body })),
-    activate: id => mutate(() => request('/staff/' + id + '/activate', { method: 'POST' })),
+    reviewRegistration: (id, body) => mutate(() => request('/admin/registrations/' + id + '/review', { method: 'POST', body })),
+    resolveIdentityDispute: (id, body) => mutate(() => request('/admin/identity-disputes/' + id + '/resolve', { method: 'POST', body })),
     sendDirectMessage: (peerId, body) => mutate(() => request('/chats/' + peerId + '/messages', { method: 'POST', body })),
-    readDirectChat: peerId => request('/chats/' + peerId + '/read', { method: 'POST' }).then(() => refresh()).catch(() => {}),
+    readDirectChat: (peerId, itemId) => request('/chats/' + peerId + '/read', { method: 'POST', body: { itemId } }).then(() => refresh()).catch(() => {}),
   }
 }

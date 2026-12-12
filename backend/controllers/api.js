@@ -1,3 +1,15 @@
+import { isDevOutboxEnabled } from '../services/whatsappProvider.js'
+
+function clientIp(req) {
+  const forwarded = req.get('x-forwarded-for')
+  if (forwarded) return forwarded.split(',')[0].trim()
+  return req.ip || req.socket?.remoteAddress || '127.0.0.1'
+}
+
+function sendJpeg(res, bytes) {
+  res.type('image/jpeg').set('X-Content-Type-Options', 'nosniff').send(bytes)
+}
+
 export function createPublicControllers(store) {
   return {
     async state(req, res) {
@@ -6,12 +18,46 @@ export function createPublicControllers(store) {
     async search(req, res) {
       res.json({ ids: await store.search(req.actor, req.query) })
     },
+    async reportPhoto(req, res) {
+      sendJpeg(res, await store.reportPhoto(req.params.id))
+    },
     async session(req, res) {
       const { mode } = req.params
       if (mode !== 'login' && mode !== 'register') {
         return res.status(404).json({ error: 'Endpoint tidak ditemukan.' })
       }
-      res.json(await store.auth(mode, req.body || {}))
+      res.json(await store.auth(mode, req.body || {}, { ip: clientIp(req) }))
+    },
+    async verifyOtp(req, res) {
+      res.json(await store.verifyOtp(req.body || {}))
+    },
+    async resendOtp(req, res) {
+      res.json(await store.resendOtp(req.body || {}, { ip: clientIp(req) }))
+    },
+    async forgotPassword(req, res) {
+      res.json(await store.forgotPassword(req.body || {}, { ip: clientIp(req) }))
+    },
+    async resetPassword(req, res) {
+      res.json(await store.resetPassword(req.body || {}))
+    },
+    async reportIdentityDispute(req, res) {
+      res.status(201).json(await store.reportIdentityDispute(req.body || {}, { ip: clientIp(req) }))
+    },
+    async devWaOutboxList(req, res) {
+      if (!isDevOutboxEnabled()) return res.status(404).json({ error: 'Halaman simulasi WA hanya aktif di mode dev/demo.' })
+      res.json(await store.devOutboxList())
+    },
+    async devWaOutboxProcess(req, res) {
+      if (!isDevOutboxEnabled()) return res.status(404).json({ error: 'Halaman simulasi WA hanya aktif di mode dev/demo.' })
+      res.json(await store.devOutboxProcess())
+    },
+    async devWaOutboxDeliver(req, res) {
+      if (!isDevOutboxEnabled()) return res.status(404).json({ error: 'Halaman simulasi WA hanya aktif di mode dev/demo.' })
+      res.json(await store.devOutboxDeliver(req.params.id))
+    },
+    async devWaOutboxRetry(req, res) {
+      if (!isDevOutboxEnabled()) return res.status(404).json({ error: 'Halaman simulasi WA hanya aktif di mode dev/demo.' })
+      res.json(await store.devOutboxRetry(req.params.id))
     },
   }
 }
@@ -22,6 +68,26 @@ export function createPrivateControllers(store) {
       await store.logout(req.token)
       res.sendStatus(204)
     },
+    async logoutAll(req, res) {
+      await store.logoutAll(req.actor)
+      res.sendStatus(204)
+    },
+    async completeProfile(req, res) {
+      res.json(await store.completeProfile(req.actor, req.body || {}))
+    },
+    async requestWhatsappChange(req, res) {
+      res.json(await store.requestWhatsappChange(req.actor, req.body || {}, { ip: clientIp(req) }))
+    },
+    async verifyWhatsappChange(req, res) {
+      res.json(await store.verifyWhatsappChange(req.actor, req.body || {}))
+    },
+    async updateNotificationPreferences(req, res) {
+      res.json(await store.updateNotificationPreferences(req.actor, req.body || {}))
+    },
+    async markNotificationsRead(req, res) {
+      await store.markNotificationsRead(req.actor)
+      res.sendStatus(204)
+    },
     async create(req, res) {
       res.status(201).json(await store.create(req.actor, req.body || {}))
     },
@@ -29,15 +95,28 @@ export function createPrivateControllers(store) {
       await store.act(req.actor, req.params.id, req.params.action, req.body || {})
       res.sendStatus(204)
     },
-    async activate(req, res) {
-      await store.activate(req.actor, req.params.id)
-      res.sendStatus(204)
+    async messageImage(req, res) {
+      const { id, claim, message } = req.params
+      const { bytes, type } = await store.messageImage(req.actor, id, claim, message)
+      res.type(type).set('X-Content-Type-Options', 'nosniff').send(bytes)
+    },
+    async photoReview(req, res) {
+      res.json(await store.photoReview(req.actor, req.params.id))
+    },
+    async previewPhotoModeration(req, res) {
+      sendJpeg(res, await store.previewPhotoModeration(req.actor, req.params.id, req.body || {}))
+    },
+    async reviewRegistration(req, res) {
+      res.json(await store.reviewRegistration(req.actor, req.params.id, req.body || {}))
+    },
+    async resolveIdentityDispute(req, res) {
+      res.json(await store.resolveIdentityDispute(req.actor, req.params.id, req.body || {}))
     },
     async sendDirectMessage(req, res) {
       res.status(201).json(await store.sendDirectMessage(req.actor, req.params.peerId, req.body || {}))
     },
     async readDirectChat(req, res) {
-      await store.readDirectChat(req.actor, req.params.peerId)
+      await store.readDirectChat(req.actor, req.params.peerId, req.body || {})
       res.sendStatus(204)
     },
   }

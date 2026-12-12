@@ -1,8 +1,11 @@
-import { services, personal, inArchive, matching, hasTransaction } from './lifecycle.js'
-import { publicUser } from './accounts.js'
+import { services, personal, inArchive, matching, hasTransaction, canReadClaimChat } from './lifecycle.js'
+import { publicUser, selfUser } from './accounts.js'
 import { CATS } from '../config/categories.js'
 import { dateLabel, reportToday, futureReportDateError } from '../utils/reportDate.js'
 import { AREA, LOKASI_PRESET, inArea } from '../config/locations.js'
+import { IDENTITY_TYPES, REQUESTABLE_ROLES, accountStatus, isAccountActive, isRegistrationProofEnabled } from '../utils/registration.js'
+import { PREFERENCE_EVENTS } from '../config/waTemplates.js'
+import { isDevOutboxEnabled } from './whatsappProvider.js'
 
 const recommendationScore = 40
 export const matchNoticeScore = 60
@@ -13,7 +16,7 @@ const storageLocations = [
   'Meja layanan perpustakaan Fasilkom-TI',
 ]
 
-export function createReportQueries({ accounts, items, notices, directChats = [] }) {
+export function createReportQueries({ accounts, items, notices, directChats = [], duplicateSignals = [], identityDisputes = [], notificationPrefs = new Map() }) {
   function status(i) {
     if(i.cancelled)return 'Laporan dibatalkan'
     if(i.inactive)return 'Diarsipkan karena tidak aktif'
@@ -39,7 +42,11 @@ export function createReportQueries({ accounts, items, notices, directChats = []
     const mediator=u?.role==='admin' && (i.arbitration || i.complaints.some(c=>!c.result))
     const reviewer=i.arbitration?mediator:holds
     const involved=holds || mediator
-    const {id,type,name,cat,color,loc,date,desc,log,linkedLost,photo}=i
+    const {id,type,name,cat,color,loc,date,desc,log,linkedLost}=i
+    const hasPhoto = Boolean(i.photo)
+    const moderated = Boolean(i.hasModeratedPhoto || i.moderatedPhoto)
+    const photo = hasPhoto && !i.cancelled && (!i.photoReviewRequired || moderated)
+      ? `/api/items/${id}/photo?v=${i.photoRevision || 0}` : undefined
     const related=type==='hilang'?items.filter(f=>f.linkedLost===id && canSeeReport(f,u)).map(f=>({id:f.id,name:f.name})):[]
     const linked=items.find(l=>l.id===linkedLost)
     const mode=editMode(i,u)
@@ -47,7 +54,9 @@ export function createReportQueries({ accounts, items, notices, directChats = []
     const contactPeer=contactAccount?.active ? publicUser(contactAccount) : null
     return {id,type,name,cat,color,loc,date,dateLabel:dateLabel(date,today),desc,log,linkedLost:linked && canSeeReport(linked,u)?linkedLost:undefined,photo,related,contactPeer,
       cancelled:!!i.cancelled, editMode:mode, canCancelReport:mode==='full', reportVersion:mode?(i.reportVersion || 0):undefined,
-      editSecret:mode==='full'?i.secret:undefined,
+      editSecret:mode==='full'?i.secret:undefined, hasReportPhoto:mode==='full'?hasPhoto:undefined,
+      photoModeration:u?.role==='admin' && !i.cancelled && (hasPhoto || i.photoReviewRequired)
+        ? {hasPhoto, moderated, pending:hasPhoto && i.photoReviewRequired && !moderated} : undefined,
       inArchive:inArchive(i), inactive:!!i.inactive, service:services[i.target || i.custodian]?.name,
       storage:holds || mediator ? i.storage || services[i.custodian]?.location : undefined,
       canComplain:personal(u) && i.returned && i.type==='temuan' && !i.complaints.some(c=>c.actor===me),
@@ -59,8 +68,8 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       reviewer, arbitration:i.arbitration, handoverStarted:i.claims.some(c=>c.pickup), appealUntil:i.claims.some(c=>c.actor===me) ? i.claims.find(c=>c.state==='Disetujui')?.waitUntil : undefined, canArchive:u?.role==='admin' && !i.cancelled && !i.complaints.length && !hasTransaction(items,i) && !i.claims.length && !i.target && (i.type==='hilang' || i.returned),
       claims:i.claims.filter(c=>involved || c.actor===me).map(c=>({
         id:c.id, mine:c.actor===me,state:c.state,waitUntil:c.waitUntil,version:c.version,attachment:c.attachment,evidence:c.evidence,reason:c.reason,appeal:c.appeal,
-        unread:me ? c.messages.slice(c.lastRead?.[me] ?? 0).filter(m=>m.actor!==me).length : 0,
-        messages:c.messages.map(({by,text,time})=>({by,text,time})), pickup:!!c.pickup, locked:c.pickup?.attempts>=5, code:c.actor===me?c.pickup?.code:undefined
+        unread:me ? c.messages.slice(c.lastRead?.[me] ?? 0).filter(m=>(m.actor ?? m.sender)!==me).length : 0,
+        messages:c.messages.map(({id,by,text,time,image})=>({id,by,text,time,hasImage:image && canReadClaimChat(u,i,c)?true:undefined})), pickup:!!c.pickup, locked:c.pickup?.attempts>=5, code:c.actor===me?c.pickup?.code:undefined
       }))}
   }
   function matchesFor(report) {
@@ -85,11 +94,14 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       locations: LOKASI_PRESET,
       storageLocations,
       areas: AREA.map(({id, label}) => ({id, label})),
+      identityTypes: IDENTITY_TYPES,
+      requestableRoles: REQUESTABLE_ROLES,
+      notificationEvents: PREFERENCE_EVENTS,
+      features: { registrationProof: isRegistrationProofEnabled(), devWaOutbox: isDevOutboxEnabled() },
       today,
       futureReportDateError,
     }
     const itemViews = items.filter(i=>canSeeReport(i,u)).map(i=>view(i,u,today))
-    const chatPeers = u ? [...accounts.values()].filter(a=>a.active && a.id!==u.id).map(publicUser) : []
     const myDirectChats = u ? directChats
       .filter(c => c.participants.includes(u.id))
       .map(c => {
@@ -112,9 +124,86 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       .sort((a, b) => (b.unread - a.unread) || (b.messages.length - a.messages.length)) : []
     const chatUnread = myDirectChats.reduce((sum, chat) => sum + chat.unread, 0) +
       itemViews.reduce((sum, item) => sum + item.claims.reduce((s, c) => s + (c.unread || 0), 0), 0)
-    return {catalog,matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:itemViews,chatPeers,directChats:myDirectChats,chatUnread,accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
-      notices:notices.filter(n=>n.id===u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
-        .map(({matchKey,...notice})=>notice)}
+    const isAdmin = u?.role === 'admin' && isAccountActive(u)
+    const registrations = isAdmin
+      ? [...accounts.values()]
+        .filter(a => a.role !== 'admin')
+        .map(a => {
+          const status = accountStatus(a)
+          const signals = duplicateSignals
+            .filter(s => s.matchedAccountId === a.id || (a.identityNumber && s.identityNumber === a.identityNumber) || (a.whatsapp && s.whatsapp === a.whatsapp))
+            .map(({ id, attemptedName, signalType, identityNumber, whatsapp, createdAt }) => ({ id, attemptedName, signalType, identityNumber, whatsapp, createdAt }))
+          return {
+            id: a.id,
+            name: a.name,
+            email: a.email,
+            identityType: a.identityType || (a.nim ? 'NIM' : null),
+            identityNumber: a.identityNumber || a.nim || null,
+            whatsapp: a.whatsapp || null,
+            role: a.role,
+            requestedRole: a.requestedRole || a.role,
+            status,
+            active: status === 'ACTIVE',
+            reviewReason: a.reviewReason || '',
+            reviewedBy: a.reviewedBy || null,
+            resubmitCount: a.resubmitCount || 0,
+            proofAttachment: status === 'PENDING_APPROVAL' ? (a.proofAttachment || null) : null,
+            duplicateSignals: signals,
+          }
+        })
+        .sort((a, b) => {
+          const order = { PENDING_APPROVAL: 0, PENDING_OTP: 1, REJECTED: 2, SUSPENDED: 3, ACTIVE: 4 }
+          return (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.name.localeCompare(b.name)
+        })
+      : []
+    const myNotices = notices
+      .filter(n => n.id === u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
+      .map(({ matchKey, ...notice }) => ({
+        ...notice,
+        item: notice.item ?? null,
+        eventType: notice.eventType || 'general',
+        internalPath: notice.internalPath || (notice.item ? `/barang/${notice.item}` : '/notifikasi'),
+        read: Boolean(notice.read),
+      }))
+    const unreadNotices = myNotices.filter(n => !n.read).length
+    const myNotificationPrefs = u
+      ? PREFERENCE_EVENTS.map(ev => {
+          const saved = notificationPrefs.get(`${u.id}:${ev.eventType}`)
+          return {
+            ...ev,
+            waEnabled: ev.mandatory ? true : (saved ? saved.waEnabled : true),
+            inAppEnabled: ev.mandatory ? true : (saved ? saved.inAppEnabled : true),
+          }
+        })
+      : []
+
+    return {
+      catalog,
+      matches,
+      staffOptions: u ? [...accounts.values()].filter(a => a.role === 'staff' && isAccountActive(a)).map(publicUser) : [],
+      user: u ? selfUser(u) : null,
+      items: itemViews,
+      directChats: myDirectChats,
+      chatUnread,
+      unreadNotices,
+      notificationPrefs: myNotificationPrefs,
+      registrations,
+      identityDisputes: isAdmin ? identityDisputes.map(d => ({
+        id: d.id,
+        matchedAccountId: d.matchedAccountId,
+        matchedAccountName: d.matchedAccountName || accounts.get(d.matchedAccountId)?.name || null,
+        reporterName: d.reporterName,
+        identityType: d.identityType,
+        identityNumber: d.identityNumber,
+        contactWhatsapp: d.contactWhatsapp,
+        description: d.description,
+        status: d.status,
+        resolution: d.resolution || '',
+        resolvedBy: d.resolvedBy || null,
+      })) : [],
+      accounts: isAdmin ? registrations.filter(a => a.role === 'staff' || a.requestedRole === 'staff') : [],
+      notices: myNotices,
+    }
   }
 
   function search(u, filters) {
