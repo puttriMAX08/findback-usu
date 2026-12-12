@@ -197,28 +197,33 @@ export function createStore(state = createMemoryState()) {
   function sendDirectMessage(u, peerId, b = {}) {
     const peer = accounts.get(peerId)
     check(peer && peer.active && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
+    const itemId = Number(b.itemId)
+    const item = itemId ? items.find(entry => entry.id === itemId && !entry.archived && !entry.cancelled) : null
+    check(item, 'Pilih laporan barang terkait untuk memulai chat.', 400)
+    let chat = directChats.find(c => c.itemId === item.id && c.participants.includes(u.id) && c.participants.includes(peerId))
+    if (!chat) {
+      const peerOwnsOrHolds = item.author === peerId || item.custodian === peerId
+      check(!inArchive(item) && peerOwnsOrHolds, 'Chat hanya dapat dimulai ke pelapor atau penyimpan laporan aktif.')
+      chat = { id: randomUUID(), participants: [u.id, peerId], itemId: item.id, messages: [], lastRead: {} }
+      directChats.push(chat)
+    }
     const text = b.text ? field(b.text, 'pesan') : ''
     const attachment = image(b.attachment)
     check(text || attachment, 'Tulis pesan atau lampirkan foto.')
-    let chat = directChats.find(c => c.participants.includes(u.id) && c.participants.includes(peerId))
-    if (!chat) {
-      chat = { id: randomUUID(), participants: [u.id, peerId], itemId: null, messages: [], lastRead: {} }
-      directChats.push(chat)
-    }
-    if (b.itemId) {
-      const item = items.find(entry => entry.id === Number(b.itemId) && !entry.archived && !entry.cancelled)
-      if (item) chat.itemId = item.id
-    }
     chat.messages.push({ id: randomUUID(), from: u.id, byName: u.name, role: u.role, text, attachment, time: timestamp() })
     chat.lastRead[u.id] = chat.messages.length
     return { id: chat.id }
   }
 
-  function readDirectChat(u, peerId) {
+  function readDirectChat(u, peerId, b = {}) {
     const peer = accounts.get(peerId)
     check(peer && peer.active && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
-    const chat = directChats.find(c => c.participants.includes(u.id) && c.participants.includes(peerId))
-    if (chat) chat.lastRead[u.id] = chat.messages.length
+    const itemId = Number(b.itemId)
+    for (const chat of directChats) {
+      if (chat.participants.includes(u.id) && chat.participants.includes(peerId) && (!itemId || chat.itemId === itemId)) {
+        chat.lastRead[u.id] = chat.messages.length
+      }
+    }
   }
 
   return {

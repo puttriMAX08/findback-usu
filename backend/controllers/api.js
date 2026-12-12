@@ -37,7 +37,7 @@ export function createPrivateControllers(store) {
       res.status(201).json(await store.sendDirectMessage(req.actor, req.params.peerId, req.body || {}))
     },
     async readDirectChat(req, res) {
-      await store.readDirectChat(req.actor, req.params.peerId)
+      await store.readDirectChat(req.actor, req.params.peerId, req.body || {})
       res.sendStatus(204)
     },
   }

@@ -47,7 +47,7 @@ export default function Detail({items,role,act,staffOptions}) {
         {!role && it.type==='temuan' && it.status!=='Dikembalikan' && <Link className="btn" to={'/masuk?next='+encodeURIComponent('/klaim/'+id)}>Masuk untuk klaim</Link>}
         {it.type==='hilang' && !it.inArchive && (role==='user' || role==='staff') && <Link className="btn alt" to={'/lapor/temuan?hilang='+id}>Saya menemukan barang ini</Link>}
         {!role && it.type==='hilang' && !it.inArchive && <Link className="btn alt" to={'/masuk?next='+encodeURIComponent('/lapor/temuan?hilang='+id)}>Masuk jika menemukan barang ini</Link>}
-        {it.contactPeer && <Link className="btn alt" to={'/chat?akun='+encodeURIComponent(it.contactPeer.id)+'&barang='+id}>Chat {it.contactPeer.name}</Link>}
+        {it.contactPeer && !it.inArchive && <Link className="btn alt" to={'/chat?akun='+encodeURIComponent(it.contactPeer.id)+'&barang='+id}>{it.type==='hilang'?'Chat pelapor kehilangan':'Chat penyimpan laporan'} ({it.contactPeer.name})</Link>}
         {it.receive && <Link className="btn" to="/petugas">Konfirmasi titipan</Link>}
       </div>
       <ReportActions item={it} act={act}/></div>

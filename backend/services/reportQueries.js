@@ -83,7 +83,6 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       futureReportDateError,
     }
     const itemViews = items.filter(i=>canSeeReport(i,u)).map(i=>view(i,u,today))
-    const chatPeers = u ? [...accounts.values()].filter(a=>a.active && a.id!==u.id).map(publicUser) : []
     const myDirectChats = u ? directChats
       .filter(c => c.participants.includes(u.id))
       .map(c => {
@@ -106,7 +105,7 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       .sort((a, b) => (b.unread - a.unread) || (b.messages.length - a.messages.length)) : []
     const chatUnread = myDirectChats.reduce((sum, chat) => sum + chat.unread, 0) +
       itemViews.reduce((sum, item) => sum + item.claims.reduce((s, c) => s + (c.unread || 0), 0), 0)
-    return {catalog,matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:itemViews,chatPeers,directChats:myDirectChats,chatUnread,accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
+    return {catalog,matches,staffOptions:u?[...accounts.values()].filter(a=>a.role==='staff' && a.active).map(publicUser):[],user:u?publicUser(u):null,items:itemViews,directChats:myDirectChats,chatUnread,accounts:u?.role==='admin'?[...accounts.values()].filter(a=>a.role==='staff').map(a=>({...publicUser(a),active:a.active})):[],
       notices:notices.filter(n=>n.id===u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
         .map(({matchKey,...notice})=>notice)}
   }

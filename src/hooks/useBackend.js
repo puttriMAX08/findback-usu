@@ -55,7 +55,6 @@ export function useBackend() {
   return {
     ...data,
     items: data?.items || [],
-    chatPeers: data?.chatPeers || [],
     directChats: data?.directChats || [],
     chatUnread: data?.chatUnread || 0,
     role: data?.user?.role,
@@ -65,6 +64,6 @@ export function useBackend() {
     act: (id, action, body = {}) => mutate(() => request('/items/' + id + '/' + action, { method: 'POST', body })),
     activate: id => mutate(() => request('/staff/' + id + '/activate', { method: 'POST' })),
     sendDirectMessage: (peerId, body) => mutate(() => request('/chats/' + peerId + '/messages', { method: 'POST', body })),
-    readDirectChat: peerId => request('/chats/' + peerId + '/read', { method: 'POST' }).then(() => refresh()).catch(() => {}),
+    readDirectChat: (peerId, itemId) => request('/chats/' + peerId + '/read', { method: 'POST', body: { itemId } }).then(() => refresh()).catch(() => {}),
   }
 }

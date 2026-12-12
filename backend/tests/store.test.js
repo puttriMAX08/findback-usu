@@ -380,12 +380,15 @@ test('transaksi temuan tertaut membatasi edit dan pembatalan laporan kehilangan'
   assert.throws(()=>db.act(owner,2,'edit-report',{version:0,loc:'Pendopo'}),{status:409})
 })
 
-test('chat sesama akun dan notifikasi chat terpisah dari kabar laporan',()=>{
+test('chat laporan ke pemilik atau pelapor kehilangan dan notifikasi chat terpisah',()=>{
   const {db,finder,owner,other,item}=setup()
-  assert.equal(db.snapshot(null).chatPeers.length,0)
   assert.equal(db.snapshot(null).chatUnread,0)
-  assert.ok(db.snapshot(owner).chatPeers.some(p=>p.id==='ari'))
-  assert.equal(db.snapshot(owner).chatPeers.some(p=>p.id==='nia'),false)
+  assert.equal(item(null,3).contactPeer,null)
+  assert.equal(item(owner,3).contactPeer.id,'ari')
+  assert.equal(item(finder,2).contactPeer.id,'nia')
+
+  assert.throws(()=>db.sendDirectMessage(owner,other.id,{text:'Chat acak tanpa laporan',itemId:3}),{status:409})
+  assert.throws(()=>db.sendDirectMessage(owner,finder.id,{text:'Tanpa laporan'}),{status:400})
 
   db.sendDirectMessage(owner,finder.id,{text:'Halo, apakah kunci masih disimpan?',itemId:3})
   assert.equal(db.snapshot(owner).chatUnread,0)
@@ -393,8 +396,11 @@ test('chat sesama akun dan notifikasi chat terpisah dari kabar laporan',()=>{
   assert.equal(db.snapshot(other).directChats.length,0)
   assert.equal(db.snapshot(finder).directChats[0].itemId,3)
 
-  db.readDirectChat(finder,owner.id)
+  db.readDirectChat(finder,owner.id,{itemId:3})
   assert.equal(db.snapshot(finder).chatUnread,0)
+
+  db.sendDirectMessage(finder,owner.id,{text:'Masih saya simpan, silakan ajukan klaim ya.',itemId:3})
+  assert.equal(db.snapshot(owner).chatUnread,1)
 
   db.act(owner,3,'claim',{evidence:'Ada goresan huruf A'})
   const claim=item(finder).claims[0]
