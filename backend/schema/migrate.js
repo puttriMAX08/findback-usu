@@ -11,7 +11,7 @@ if (!process.env.DATABASE_URL) {
 
 const args = new Set(process.argv.slice(2))
 const withSeed = args.has('--seed')
-const files = ['001_initial.sql', '003_direct_chats.sql', '004_claim_message_images.sql', '005_m1a_registration_otp.sql', ...(withSeed ? ['002_seed.sql'] : [])]
+const files = ['001_initial.sql', '003_direct_chats.sql', '004_claim_message_images.sql', '005_m1a_registration_otp.sql', '006_m1b_auth_recovery.sql', ...(withSeed ? ['002_seed.sql'] : [])]
 
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL })
 await client.connect()

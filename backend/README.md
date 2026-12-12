@@ -45,3 +45,8 @@ Implementasi database perlu menjalankan perubahan status, riwayat, dan notifikas
 React mengambil kategori, area, lokasi, tanggal WIB, dan pesan validasi dari properti `catalog` pada `GET /api/state`. Setiap laporan membawa `dateLabel`. Pencarian katalog memakai `GET /api/items`. Identitas pemanggil diambil dari sesi. Semua perubahan laporan dan transaksi melalui rute privat.
 
 Konfigurasi `vercel.json` ditujukan untuk API dengan direktori proyek `backend/`. Frontend menggunakan path relatif `/api`, sehingga jika dihosting terpisah perlu meneruskan path tersebut ke server API. Untuk simulasi beberapa akun gunakan satu proses lokal. Tiap instance serverless memiliki RAM sendiri dan dapat dimulai ulang.
+
+
+## Keterbatasan Sesi (Ditunda ke P2)
+
+Saat ini autentikasi sesi menggunakan header `Authorization: Bearer <token>` dengan masa berlaku 24 jam (`expires_at`), pembatasan percobaan login + penguncian sementara 15 menit, pencabutan sesi tunggal/massal (`DELETE /api/session`, `DELETE /api/sessions`), dan migrasi hash sandi otomatis ke `bcrypt`. Migrasi penyimpanan token ke cookie `HttpOnly` + proteksi CSRF dicatat sebagai keterbatasan dan ditunda ke tahap P2.

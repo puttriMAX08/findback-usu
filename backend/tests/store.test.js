@@ -630,3 +630,81 @@ test('M1A: registrasi, normalisasi WA, OTP (HMAC/5mnt/5x salah/cooldown/3 per ja
     await new Promise(resolve => server.close(resolve))
   }
 })
+
+test('M1B: migrasi hash bcrypt, sesi kedaluwarsa, penguncian login, lupa sandi, ganti WA, profil lama, sengketa identitas, dan penyamaran WA', (t) => {
+  let now = 5_000_000
+  t.mock.method(Date, 'now', () => now)
+  const state = createTestState()
+  const sent = []
+  state.onOtpSent = payload => sent.push(payload)
+  const db = createStore(state)
+
+  // 1. Migrasi hash lama (scrypt 32 byte) -> bcrypt otomatis saat login berhasil
+  assert.equal(state.accounts.get('ari').hash.length, 32)
+  const ariLogin = db.auth('login', credentials('ari'), { ip: '9.9.9.1' })
+  assert.equal(state.accounts.get('ari').hash.length, 60)
+  assert.ok(state.accounts.get('ari').hash.toString('utf8').startsWith('$2'))
+
+  // 2. Akun lama tanpa WA diminta lengkapi profil; admin/petugas lama tetap aktif; akun belum disetujui tetap PENDING_APPROVAL
+  assert.equal(ariLogin.user.needsProfileCompletion, true)
+  const adminLogin = db.auth('login', credentials('admin'), { ip: '9.9.9.1' })
+  const staffLogin = db.auth('login', credentials('satpam'), { ip: '9.9.9.1' })
+  assert.equal(adminLogin.user.needsProfileCompletion, false)
+  assert.equal(staffLogin.user.needsProfileCompletion, false)
+  assert.throws(() => db.auth('login', credentials('kebersihan'), { ip: '9.9.9.1' }), { status: 403 })
+
+  // Lengkapi profil akun lama -> WA tersamar di profil sendiri, tidak muncul di user lain
+  const ariUser = db.user(ariLogin.token)
+  const completed = db.completeProfile(ariUser, { whatsapp: '0812-7777-8888' })
+  assert.equal(completed.user.needsProfileCompletion, false)
+  assert.equal(completed.user.maskedWhatsapp, '+62812****8888')
+  const niaLogin = db.auth('login', credentials('nia'), { ip: '9.9.9.2' })
+  const niaSnap = db.snapshot(db.user(niaLogin.token))
+  assert.equal(JSON.stringify(niaSnap).includes('6281277778888'), false)
+  assert.equal(db.snapshot(db.user(adminLogin.token)).registrations.find(r => r.id === 'ari').whatsapp, '6281277778888')
+
+  // 3. Pembatasan percobaan login & penguncian sementara 15 menit
+  for (let k = 0; k < 4; k++) {
+    assert.throws(() => db.auth('login', { login: 'nia@findback.test', password: 'salah' }, { ip: '8.8.8.8' }), { status: 401 })
+  }
+  assert.throws(() => db.auth('login', { login: 'nia@findback.test', password: 'salah' }, { ip: '8.8.8.8' }), { status: 429 })
+  assert.throws(() => db.auth('login', credentials('nia'), { ip: '8.8.8.8' }), { status: 429 })
+  now += 15 * 60_000 + 1
+  assert.ok(db.auth('login', credentials('nia'), { ip: '8.8.8.8' }).token)
+
+  // 4. Lupa sandi lewat OTP WA -> cabut semua sesi lama
+  const forgot = db.forgotPassword({ login: 'ari@findback.test' }, { ip: '9.9.9.3' })
+  assert.equal(forgot.maskedWhatsapp, '+62812****8888')
+  db.resetPassword({ login: 'ari@findback.test', code: sent.at(-1).code, newPassword: 'SandiBaru2026' })
+  assert.equal(db.user(ariLogin.token), undefined)
+  const ariNewLogin = db.auth('login', { login: 'ari@findback.test', password: 'SandiBaru2026' }, { ip: '9.9.9.3' })
+  assert.ok(ariNewLogin.token)
+
+  // 5. Ganti nomor WA = OTP di nomor baru + persetujuan ulang + cabut sesi
+  now += 61_000
+  const waReq = db.requestWhatsappChange(db.user(ariNewLogin.token), { newWhatsapp: '+62 815-1111-2222' }, { ip: '9.9.9.4' })
+  assert.equal(waReq.maskedWhatsapp, '+62815****2222')
+  const waDone = db.verifyWhatsappChange(db.user(ariNewLogin.token), { code: sent.at(-1).code })
+  assert.equal(waDone.status, 'PENDING_APPROVAL')
+  assert.equal(db.user(ariNewLogin.token), undefined)
+
+  // 6. Sengketa identitas ("akun atas nama saya dipakai orang lain") -> antrean admin -> tangguhkan akun terkait
+  const dispute = db.reportIdentityDispute({
+    reporterName: 'Nia Asli', identityType: 'NIM', identityNumber: '241401002',
+    contactWhatsapp: '081900001111', description: 'NIM saya dipakai orang lain.',
+  })
+  const adminUser = db.user(adminLogin.token)
+  assert.ok(db.snapshot(adminUser).identityDisputes.some(d => d.id === dispute.id && d.status === 'OPEN'))
+  db.resolveIdentityDispute(adminUser, dispute.id, { resolution: 'Identitas terverifikasi milik pelapor, akun lama ditangguhkan', suspendAccount: true })
+  assert.equal(db.user(niaLogin.token), undefined)
+  assert.throws(() => db.auth('login', credentials('nia'), { ip: '8.8.8.8' }), { status: 403 })
+
+  // 7. Sesi kedaluwarsa setelah 24 jam & logoutAll mencabut semua sesi
+  const staffLogin2 = db.auth('login', credentials('satpam'), { ip: '9.9.9.5' })
+  db.logoutAll(db.user(staffLogin.token))
+  assert.equal(db.user(staffLogin.token), undefined)
+  assert.equal(db.user(staffLogin2.token), undefined)
+  const fresh = db.auth('login', credentials('satpam'), { ip: '9.9.9.5' })
+  now += 24 * 3_600_000 + 1
+  assert.equal(db.user(fresh.token), undefined)
+})
