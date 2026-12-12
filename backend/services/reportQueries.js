@@ -1,5 +1,5 @@
 import { services, personal, inArchive, matching, hasTransaction, canReadClaimChat } from './lifecycle.js'
-import { publicUser } from './accounts.js'
+import { publicUser, selfUser } from './accounts.js'
 import { CATS } from '../config/categories.js'
 import { dateLabel, reportToday, futureReportDateError } from '../utils/reportDate.js'
 import { AREA, LOKASI_PRESET, inArea } from '../config/locations.js'
@@ -14,7 +14,7 @@ const storageLocations = [
   'Meja layanan perpustakaan Fasilkom-TI',
 ]
 
-export function createReportQueries({ accounts, items, notices, directChats = [], duplicateSignals = [] }) {
+export function createReportQueries({ accounts, items, notices, directChats = [], duplicateSignals = [], identityDisputes = [] }) {
   function status(i) {
     if(i.cancelled)return 'Laporan dibatalkan'
     if(i.inactive)return 'Diarsipkan karena tidak aktif'
@@ -157,11 +157,24 @@ export function createReportQueries({ accounts, items, notices, directChats = []
       catalog,
       matches,
       staffOptions: u ? [...accounts.values()].filter(a => a.role === 'staff' && isAccountActive(a)).map(publicUser) : [],
-      user: u ? publicUser(u) : null,
+      user: u ? selfUser(u) : null,
       items: itemViews,
       directChats: myDirectChats,
       chatUnread,
       registrations,
+      identityDisputes: isAdmin ? identityDisputes.map(d => ({
+        id: d.id,
+        matchedAccountId: d.matchedAccountId,
+        matchedAccountName: d.matchedAccountName || accounts.get(d.matchedAccountId)?.name || null,
+        reporterName: d.reporterName,
+        identityType: d.identityType,
+        identityNumber: d.identityNumber,
+        contactWhatsapp: d.contactWhatsapp,
+        description: d.description,
+        status: d.status,
+        resolution: d.resolution || '',
+        resolvedBy: d.resolvedBy || null,
+      })) : [],
       accounts: isAdmin ? registrations.filter(a => a.role === 'staff' || a.requestedRole === 'staff') : [],
       notices: notices.filter(n => n.id === u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
         .map(({ matchKey, ...notice }) => notice),

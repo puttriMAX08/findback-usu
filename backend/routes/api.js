@@ -9,6 +9,9 @@ export function createPublicRoutes(store) {
   routes.get('/items/:id/photo', controller.reportPhoto)
   routes.post('/sessions/otp/verify', controller.verifyOtp)
   routes.post('/sessions/otp/resend', controller.resendOtp)
+  routes.post('/sessions/password/forgot', controller.forgotPassword)
+  routes.post('/sessions/password/reset', controller.resetPassword)
+  routes.post('/sessions/identity-dispute', controller.reportIdentityDispute)
   routes.post('/sessions/:mode', controller.session)
   return routes
 }
@@ -17,12 +20,17 @@ export function createPrivateRoutes(store) {
   const routes = Router()
   const controller = createPrivateControllers(store)
   routes.delete('/session', controller.logout)
+  routes.delete('/sessions', controller.logoutAll)
+  routes.post('/profile/complete', controller.completeProfile)
+  routes.post('/profile/whatsapp/request', controller.requestWhatsappChange)
+  routes.post('/profile/whatsapp/verify', controller.verifyWhatsappChange)
   routes.post('/items', controller.create)
   routes.get('/items/:id/claims/:claim/messages/:message/image', controller.messageImage)
   routes.post('/items/:id/:action', controller.act)
   routes.post('/admin/registrations/:id/review', controller.reviewRegistration)
   routes.get('/admin/reports/:id/photo', controller.photoReview)
   routes.post('/admin/reports/:id/photo/preview', controller.previewPhotoModeration)
+  routes.post('/admin/identity-disputes/:id/resolve', controller.resolveIdentityDispute)
   routes.post('/chats/:peerId/messages', controller.sendDirectMessage)
   routes.post('/chats/:peerId/read', controller.readDirectChat)
   return routes

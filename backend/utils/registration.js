@@ -1,4 +1,5 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac, scryptSync, timingSafeEqual } from 'node:crypto'
+import bcrypt from 'bcryptjs'
 import { check, field } from './validation.js'
 import { image } from '../schema/report.js'
 
@@ -23,11 +24,52 @@ export const REQUESTABLE_ROLES = [
 ]
 
 export const OTP_PURPOSE_REGISTRATION = 'registration'
+export const OTP_PURPOSE_PASSWORD_RESET = 'password_reset'
+export const OTP_PURPOSE_WA_CHANGE = 'wa_change'
 export const OTP_TTL_MS = 5 * 60_000
 export const OTP_RESEND_COOLDOWN_MS = 60_000
 export const OTP_HOURLY_LIMIT = 3
 export const OTP_MAX_ATTEMPTS = 5
 export const MAX_RESUBMITS = 2
+
+export const SESSION_TTL_MS = (Number(process.env.SESSION_TTL_HOURS) || 24) * 3_600_000
+export const LOGIN_MAX_ATTEMPTS = 5
+export const LOGIN_LOCK_MS = 15 * 60_000
+const BCRYPT_ROUNDS = process.env.NODE_ENV === 'test' ? 4 : 10
+
+export function hashPassword(password) {
+  return Buffer.from(bcrypt.hashSync(password, BCRYPT_ROUNDS), 'utf8')
+}
+
+export function isBcryptHash(buf) {
+  if (!buf) return false
+  const text = Buffer.from(buf).toString('utf8')
+  return text.length === 60 && /^\$2[aby]\$\d{2}\$/.test(text)
+}
+
+export function verifyPassword(password, accountId, storedHash) {
+  if (!storedHash || !accountId) return { valid: false, needsMigration: false }
+  const buf = Buffer.from(storedHash)
+  if (isBcryptHash(buf)) {
+    return { valid: bcrypt.compareSync(password, buf.toString('utf8')), needsMigration: false }
+  }
+  const actual = scryptSync(password, accountId, 32)
+  const valid = buf.length === actual.length && timingSafeEqual(buf, actual)
+  return { valid, needsMigration: valid }
+}
+
+export function maskWhatsApp(wa) {
+  if (!wa || typeof wa !== 'string') return null
+  const clean = wa.replace(/\D/g, '')
+  if (clean.length < 8) return '+****'
+  return '+' + clean.slice(0, 5) + '****' + clean.slice(-4)
+}
+
+export function needsProfileCompletion(account) {
+  if (!account || !isAccountActive(account)) return false
+  if (account.role !== 'user') return false
+  return !((account.identityNumber || account.nim) && account.whatsapp)
+}
 
 export function isRegistrationProofEnabled() {
   return process.env.ENABLE_REGISTRATION_PROOF === 'true'

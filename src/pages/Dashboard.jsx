@@ -94,11 +94,47 @@ function RegistrationCard({ reg, reviewRegistration }) {
   </article>
 }
 
-export function Admin({role,items,registrations=[],reviewRegistration,act,savePhotoModeration}) {
+function DisputeCard({ dispute, resolveIdentityDispute }) {
+  const [resolution, setResolution] = useState('')
+  const [suspendAccount, setSuspendAccount] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event) {
+    event.preventDefault()
+    if (!resolution.trim() || busy) return
+    setBusy(true)
+    try {
+      const ok = await resolveIdentityDispute(dispute.id, { resolution: resolution.trim(), suspendAccount })
+      if (ok) { setResolution(''); setSuspendAccount(false) }
+    } finally { setBusy(false) }
+  }
+
+  return <article className="reg-card">
+    <div className="reg-head">
+      <div><b>{dispute.reporterName}</b> <span className="tag">{dispute.status === 'OPEN' ? 'Terbuka' : 'Selesai'}</span></div>
+      <small className="meta">{dispute.identityType}: {dispute.identityNumber} · WA kontak: +{dispute.contactWhatsapp}</small>
+    </div>
+    <p>{dispute.description}</p>
+    {dispute.matchedAccountName && <p className="note">Akun terdaftar saat ini dengan identitas sama: <b>{dispute.matchedAccountName}</b></p>}
+    {dispute.resolution && <p className="note">Hasil pemeriksaan: {dispute.resolution}</p>}
+    {dispute.status === 'OPEN' && (
+      <form className="reg-actions" onSubmit={submit}>
+        <input value={resolution} onChange={e => setResolution(e.target.value)} maxLength={500} placeholder="Hasil pemeriksaan & tindak lanjut (wajib)" required/>
+        {dispute.matchedAccountId && (
+          <label className="consent-check"><input type="checkbox" checked={suspendAccount} onChange={e => setSuspendAccount(e.target.checked)}/> Tangguhkan akun terkait &amp; cabut sesinya</label>
+        )}
+        <button className="btn sm" disabled={busy || !resolution.trim()}>Catat penyelesaian</button>
+      </form>
+    )}
+  </article>
+}
+
+export function Admin({role,items,registrations=[],identityDisputes=[],reviewRegistration,resolveIdentityDispute,act,savePhotoModeration}) {
   const [regTab, setRegTab] = useState('PENDING_APPROVAL')
   const [editingPhoto, setEditingPhoto] = useState(null)
   const complaints=items.filter(i=>i.complaints.some(c=>!c.result))
   const disputes=items.filter(i=>i.arbitration && i.claims.some(c=>c.state==='Menunggu'))
+  const openIdentityDisputes=identityDisputes.filter(d=>d.status==='OPEN')
   const pendingApproval = registrations.filter(r => r.status === 'PENDING_APPROVAL')
   const regGroups = {
     PENDING_APPROVAL: pendingApproval,
@@ -124,6 +160,15 @@ export function Admin({role,items,registrations=[],reviewRegistration,act,savePh
         {regGroups[regTab].length
           ? regGroups[regTab].map(reg => <RegistrationCard key={reg.id} reg={reg} reviewRegistration={reviewRegistration}/>)
           : <p className="empty-line">Tidak ada akun pada status ini.</p>}
+      </div>
+    </section>
+    <section className="box moderation">
+      <h2>Laporan sengketa identitas ({openIdentityDisputes.length} terbuka)</h2>
+      <p className="meta">Laporan dari pengguna yang menyatakan identitasnya dipakai akun orang lain.</p>
+      <div className="reg-list">
+        {identityDisputes.length
+          ? identityDisputes.map(d => <DisputeCard key={d.id} dispute={d} resolveIdentityDispute={resolveIdentityDispute}/>)
+          : <p className="empty-line">Belum ada laporan sengketa identitas.</p>}
       </div>
     </section>
     <div className="two">

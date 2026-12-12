@@ -15,6 +15,8 @@ const limitedFields = ['loc', 'desc']
 export function createStore(state = { accounts: new Map(), sessions: new Map(), notices: [], notifiedMatches: new Set(), submissions: new Map(), items: [], sequence: 0 }) {
   if (!state.otpChallenges) state.otpChallenges = []
   if (!state.duplicateSignals) state.duplicateSignals = []
+  if (!state.loginAttempts) state.loginAttempts = new Map()
+  if (!state.identityDisputes) state.identityDisputes = []
   const { accounts, items, notices, notifiedMatches, submissions, directChats = [] } = state
   const { editMode, matchesFor, snapshot, search } = createReportQueries(state)
   const activeAdminIds = () => [...accounts.values()].filter(a => a.role === 'admin' && isAccountActive(a)).map(a => a.id)
