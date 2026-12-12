@@ -85,12 +85,6 @@ export default function PhotoModeration({ item, onSave, onClose }) {
     addArea(area)
   }
 
-  function addAreaByValues(event) {
-    event.preventDefault()
-    const fields = new FormData(event.currentTarget)
-    addArea(Object.fromEntries(['x', 'y', 'width', 'height'].map(key => [key, Number(fields.get(key)) / 100])))
-  }
-
   async function showPreview() {
     setStatus('Membuat pratinjau…')
     setError('')
@@ -130,7 +124,7 @@ export default function PhotoModeration({ item, onSave, onClose }) {
       ? <button type="button" className="btn alt sm" onClick={() => { setError(''); setLoadAttempt(loadAttempt + 1) }}>Muat ulang foto</button>
       : <p role="status">Memuat foto laporan…</p>)}
     {review?.original && <>
-      <p className="meta">Tarik kotak mengelilingi setiap informasi sensitif, lalu periksa hasil blur sebelum menyimpan.</p>
+      <p className="meta">Tarik kotak mengelilingi setiap informasi sensitif, lalu periksa hasil mosaik sebelum menyimpan.</p>
       <div className="photo-moderation-images">
         <div>
           <h3>Foto asli (privat)</h3>
@@ -143,25 +137,10 @@ export default function PhotoModeration({ item, onSave, onClose }) {
         </div>
         <div>
           <h3>Pratinjau untuk publik</h3>
-          {preview ? <img className="moderated-preview" src={preview} alt="Pratinjau foto dengan area yang diburamkan"/> :
+          {preview ? <img className="moderated-preview" src={preview} alt="Pratinjau foto dengan blur mosaik"/> :
             <p className="note">Pilih area, lalu klik Pratinjau blur.</p>}
         </div>
       </div>
-      <details className="photo-area-controls">
-        <summary>Masukkan posisi area dengan angka</summary>
-        <form onSubmit={addAreaByValues}>
-          <div className="photo-area-fields">
-            {[['x', 'Dari kiri'], ['y', 'Dari atas'], ['width', 'Lebar'], ['height', 'Tinggi']].map(([key, label]) =>
-              <label key={key}>{label} (%)<input type="number" name={key} min={key === 'x' || key === 'y' ? 0 : 0.5}
-                max="100" step="0.1" required disabled={Boolean(status)}/></label>)}
-          </div>
-          <button className="btn alt sm" disabled={Boolean(status) || areas.length >= maxAreas}>Tambahkan area</button>
-        </form>
-      </details>
-      {areas.length > 0 && <div className="row photo-area-controls" aria-label="Area blur yang dipilih">
-        {areas.map((_, index) => <button type="button" key={index} className="btn alt sm" disabled={Boolean(status)}
-          onClick={() => updateAreas(areas.filter((_, position) => position !== index))}>Hapus area {index + 1}</button>)}
-      </div>}
       <div className="row photo-area-controls">
         <button type="button" className="btn alt sm" disabled={!areas.length || Boolean(status)} onClick={() => updateAreas([])}>Atur ulang blur</button>
         <button type="button" className="btn alt sm" disabled={!areas.length || Boolean(status)} onClick={showPreview}>Pratinjau blur</button>

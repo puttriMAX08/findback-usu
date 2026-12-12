@@ -4,12 +4,30 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import jpeg from 'jpeg-js'
 import { createStore } from '../services/store.js'
 import { createApi } from '../app.js'
 import { matching } from '../services/lifecycle.js'
 import { futureReportDateError, reportToday } from '../utils/reportDate.js'
+import { moderatePhoto, photoDataUrl } from '../services/reportPhotos.js'
 
 const credentials = id => ({login:id+'@findback.test',password:'Kampus-'+id+'-26'})
+
+test('moderasi foto menghasilkan blok mosaik dengan warna berbeda di dalam area pilihan', async () => {
+  const width = 120
+  const height = 96
+  const data = Buffer.alloc(width * height * 4, 255)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) data.fill(x * 2, (y * width + x) * 4, (y * width + x) * 4 + 3)
+  }
+  const original = jpeg.encode({ data, width, height }, 90).data
+  const mosaic = jpeg.decode(await moderatePhoto(photoDataUrl(original), [{ x: 0.2, y: 0.25, width: 0.6, height: 0.5 }]))
+  const pixel = (x, y) => mosaic.data[(y * width + x) * 4]
+  assert.ok(Math.abs(pixel(28, 30) - pixel(33, 30)) <= 4)
+  assert.ok(pixel(42, 30) - pixel(30, 30) >= 15)
+  assert.ok(Math.abs(pixel(8, 30) - jpeg.decode(original).data[(30 * width + 8) * 4]) <= 3)
+})
+
 function createTestState(){
   const baseAccounts = [
     { id: 'ari', name: 'Ari', role: 'user', nim: '241401001' },
