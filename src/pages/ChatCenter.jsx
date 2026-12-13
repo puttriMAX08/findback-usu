@@ -119,11 +119,58 @@ export default function ChatCenter({
 
   const itemMap = new Map(items.map(i => [i.id, i]))
 
-  // Build unified thread list (Report chats + Claim chats)
+  // Build unified thread list (merge report chat into claim chat when item & peer are identical)
   const unifiedThreads = []
   const seenKeys = new Set()
+  const directChatByItemPeer = new Map(directChats.map(c => [`${c.itemId}:${c.peer.id}`, c]))
+  const mergedDirectToClaimKey = new Map()
+
+  for (const item of items) {
+    for (let idx = 0; idx < (item.claims || []).length; idx += 1) {
+      const claim = item.claims[idx]
+      const key = `claim:${item.id}:${claim.id}`
+      const peerUserId = claim.mine ? item.custodianId : claim.claimantId
+      const directKey = peerUserId ? `${item.id}:${peerUserId}` : ''
+      const priorDirect = directKey ? directChatByItemPeer.get(directKey) : null
+      if (priorDirect) mergedDirectToClaimKey.set(directKey, key)
+
+      const priorMsgs = (priorDirect?.messages || []).map(m => ({ ...m, _source: 'report' }))
+      const claimMsgs = (claim.messages || []).map(m => ({ ...m, _source: 'claim' }))
+      const mergedMessages = priorMsgs.length > 0
+        ? [
+            ...priorMsgs,
+            { id: `divider:${claim.id}`, _divider: true, text: 'Klaim diajukan — percakapan berlanjut pada berkas klaim' },
+            ...claimMsgs,
+          ]
+        : claimMsgs
+
+      const lastMsg = claimMsgs.at(-1) || priorMsgs.at(-1) || null
+      const peerName = claim.mine
+        ? (item.keeper || priorDirect?.peer?.name || 'Penyimpan barang')
+        : (claim.claimantName || priorDirect?.peer?.name || `Pengaju klaim #${idx + 1}`)
+      unifiedThreads.push({
+        key,
+        kind: 'claim',
+        itemId: item.id,
+        item,
+        claim,
+        mergedDirectPeerId: priorDirect?.peer?.id || null,
+        mergedDirectUnread: priorDirect?.unread || 0,
+        peer: { id: claim.id, name: peerName, role: claim.mine ? (item.holder === 'petugas' ? 'staff' : 'user') : 'user' },
+        unread: (claim.unread || 0) + (priorDirect?.unread || 0),
+        messages: mergedMessages,
+        lastTime: lastMsg?.time || '',
+        lastPreview: lastMsg
+          ? `${(lastMsg._source === 'report' ? lastMsg.mine : (claim.mine && lastMsg.by === 'Pengaju') || (item.holds && lastMsg.by === 'Penyimpan')) ? 'Anda: ' : ''}${lastMsg.text || 'Mengirim gambar'}`
+          : `Status klaim: ${claim.state}`,
+        statusLabel: claim.state,
+      })
+    }
+  }
 
   for (const chat of directChats) {
+    const directKey = `${chat.itemId}:${chat.peer.id}`
+    if (mergedDirectToClaimKey.has(directKey)) continue
     const item = itemMap.get(chat.itemId) || null
     const key = `report:${chat.itemId}:${chat.peer.id}`
     seenKeys.add(key)
@@ -135,7 +182,7 @@ export default function ChatCenter({
       item,
       peer: chat.peer,
       unread: chat.unread || 0,
-      messages: chat.messages || [],
+      messages: (chat.messages || []).map(m => ({ ...m, _source: 'report' })),
       lastTime: last?.time || '',
       lastPreview: last ? `${last.mine ? 'Anda: ' : ''}${last.text || 'Mengirim gambar'}` : 'Belum ada pesan',
       statusLabel: item?.status || '',
@@ -143,10 +190,11 @@ export default function ChatCenter({
     })
   }
 
-  // If deep-linked to a new direct report chat that doesn't exist yet
+  // If deep-linked to a new direct report chat that doesn't exist yet (and isn't already merged into a claim)
   if (queryPeer && queryItem) {
+    const directKey = `${queryItem}:${queryPeer}`
     const draftKey = `report:${queryItem}:${queryPeer}`
-    if (!seenKeys.has(draftKey)) {
+    if (!seenKeys.has(draftKey) && !mergedDirectToClaimKey.has(directKey)) {
       const item = itemMap.get(queryItem) || null
       if (item?.contactPeer?.id === queryPeer) {
         seenKeys.add(draftKey)
@@ -167,30 +215,6 @@ export default function ChatCenter({
     }
   }
 
-  for (const item of items) {
-    for (let idx = 0; idx < (item.claims || []).length; idx += 1) {
-      const claim = item.claims[idx]
-      const key = `claim:${item.id}:${claim.id}`
-      const last = (claim.messages || []).at(-1)
-      const peerName = claim.mine
-        ? (item.keeper || 'Penyimpan barang')
-        : (claim.claimantName || `Pengaju klaim #${idx + 1}`)
-      unifiedThreads.push({
-        key,
-        kind: 'claim',
-        itemId: item.id,
-        item,
-        claim,
-        peer: { id: claim.id, name: peerName, role: claim.mine ? (item.holder === 'petugas' ? 'staff' : 'user') : 'user' },
-        unread: claim.unread || 0,
-        messages: claim.messages || [],
-        lastTime: last?.time || '',
-        lastPreview: last ? (last.text || 'Mengirim gambar') : `Status klaim: ${claim.state}`,
-        statusLabel: claim.state,
-      })
-    }
-  }
-
   unifiedThreads.sort((a, b) => (b.unread - a.unread) || (b.messages.length - a.messages.length))
 
   useEffect(() => {
@@ -198,7 +222,8 @@ export default function ChatCenter({
       setActiveKey(`claim:${queryItem}:${queryClaim}`)
       setMobileRoomOpen(true)
     } else if (queryPeer && queryItem) {
-      setActiveKey(`report:${queryItem}:${queryPeer}`)
+      const mergedKey = mergedDirectToClaimKey.get(`${queryItem}:${queryPeer}`)
+      setActiveKey(mergedKey || `report:${queryItem}:${queryPeer}`)
       setMobileRoomOpen(true)
     }
   }, [queryPeer, queryClaim, queryItem])
@@ -226,7 +251,10 @@ export default function ChatCenter({
     if (activeThread.kind === 'report') {
       readDirectChat(activeThread.peer.id, activeThread.itemId)
     } else if (activeThread.kind === 'claim' && !activeThread.claim.chatReadOnly) {
-      act(activeThread.itemId, 'read-chat', { claim: activeThread.claim.id })
+      if (activeThread.claim.unread > 0) act(activeThread.itemId, 'read-chat', { claim: activeThread.claim.id })
+      if (activeThread.mergedDirectPeerId && activeThread.mergedDirectUnread > 0) {
+        readDirectChat(activeThread.mergedDirectPeerId, activeThread.itemId)
+      }
     }
   }, [activeThread, readDirectChat, act])
 
@@ -499,13 +527,23 @@ export default function ChatCenter({
                     </p>
                   </div>
                 ) : activeThread.messages.map((m, idx) => {
-                  const isMine = activeThread.kind === 'report'
+                  if (m._divider) {
+                    return (
+                      <div key={m.id || idx} style={{ textAlign: 'center', margin: '8px 0' }}>
+                        <span style={{ display: 'inline-block', padding: '4px 12px', borderRadius: 999, fontSize: 12, background: 'var(--surface-alt)', border: '1px solid var(--line)', color: 'var(--muted)' }}>
+                          {m.text}
+                        </span>
+                      </div>
+                    )
+                  }
+                  const isReportMsg = m._source === 'report' || activeThread.kind === 'report'
+                  const isMine = isReportMsg
                     ? Boolean(m.mine)
                     : Boolean((activeThread.claim.mine && m.by === 'Pengaju') || (linkedItem.holds && m.by === 'Penyimpan'))
                   return (
                     <div key={m.id || idx} className={`msg-bubble-row${isMine ? ' is-mine' : ''}`}>
                       <div className="msg-bubble">
-                        {activeThread.kind === 'report' && m.attachment && (
+                        {isReportMsg && m.attachment && (
                           <button
                             type="button"
                             className="msg-bubble-img-btn"
