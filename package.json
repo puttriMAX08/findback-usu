@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node backend/index.js",
-    "test": "node --test backend/tests/store.test.js",
+    "test": "node --test backend/tests/*.test.js",
     "db:migrate": "node backend/schema/migrate.js",
     "db:seed": "node backend/schema/migrate.js --seed"
   },
@@ -19,6 +19,7 @@
     "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
     "@vitejs/plugin-react": "^4.3.4",
     "vite": "^8.4.2"
   },

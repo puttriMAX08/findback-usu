@@ -13,7 +13,7 @@ function sendJpeg(res, bytes) {
 export function createPublicControllers(store) {
   return {
     async state(req, res) {
-      res.json(await store.snapshot(req.actor))
+      res.json(await store.snapshot(req.rawActor))
     },
     async search(req, res) {
       res.json({ ids: await store.search(req.actor, req.query) })
@@ -75,6 +75,24 @@ export function createPrivateControllers(store) {
     async completeProfile(req, res) {
       res.json(await store.completeProfile(req.actor, req.body || {}))
     },
+    async resubmitRegistration(req, res) {
+      res.json(await store.resubmitRegistration(req.rawActor, req.body || {}))
+    },
+    async updateSafeProfile(req, res) {
+      res.json(await store.updateSafeProfile(req.actor, req.body || {}))
+    },
+    async changePassword(req, res) {
+      res.json(await store.changePassword(req.actor, req.body || {}, req.token))
+    },
+    async submitDataChangeRequest(req, res) {
+      res.status(201).json(await store.submitDataChangeRequest(req.actor, req.body || {}))
+    },
+    async reviewDataChangeRequest(req, res) {
+      res.json(await store.reviewDataChangeRequest(req.actor, req.params.id, req.body || {}))
+    },
+    async reviewRecoveryRequest(req, res) {
+      res.json(await store.reviewRecoveryRequest(req.actor, req.params.id, req.body || {}))
+    },
     async requestWhatsappChange(req, res) {
       res.json(await store.requestWhatsappChange(req.actor, req.body || {}, { ip: clientIp(req) }))
     },
@@ -85,7 +103,7 @@ export function createPrivateControllers(store) {
       res.json(await store.updateNotificationPreferences(req.actor, req.body || {}))
     },
     async markNotificationsRead(req, res) {
-      await store.markNotificationsRead(req.actor)
+      await store.markNotificationsRead(req.rawActor, req.body || {})
       res.sendStatus(204)
     },
     async create(req, res) {
@@ -109,6 +127,33 @@ export function createPrivateControllers(store) {
     async reviewRegistration(req, res) {
       res.json(await store.reviewRegistration(req.actor, req.params.id, req.body || {}))
     },
+    async adminAccountAction(req, res) {
+      res.json(await store.adminAccountAction(req.actor, req.params.id, req.body || {}))
+    },
+    async assignStaffService(req, res) {
+      res.json(await store.assignStaffService(req.actor, req.params.id, req.body || {}))
+    },
+    async createFacultyService(req, res) {
+      res.status(201).json(await store.createFacultyService(req.actor, req.body || {}))
+    },
+    async updateFacultyService(req, res) {
+      res.json(await store.updateFacultyService(req.actor, req.params.id, req.body || {}))
+    },
+    async toggleFacultyService(req, res) {
+      res.json(await store.toggleFacultyService(req.actor, req.params.id, req.body || {}))
+    },
+    async deleteFacultyService(req, res) {
+      res.json(await store.deleteFacultyService(req.actor, req.params.id, req.body || {}))
+    },
+    async grantChatAccess(req, res) {
+      res.status(201).json(await store.grantChatAccess(req.actor, req.body || {}))
+    },
+    async revokeChatAccess(req, res) {
+      res.json(await store.revokeChatAccess(req.actor, req.params.id, req.body || {}))
+    },
+    async updateSystemSettings(req, res) {
+      res.json(await store.updateSystemSettings(req.actor, req.body || {}))
+    },
     async resolveIdentityDispute(req, res) {
       res.json(await store.resolveIdentityDispute(req.actor, req.params.id, req.body || {}))
     },
@@ -118,6 +163,21 @@ export function createPrivateControllers(store) {
     async readDirectChat(req, res) {
       await store.readDirectChat(req.actor, req.params.peerId, req.body || {})
       res.sendStatus(204)
+    },
+    async dismissMatch(req, res) {
+      res.json(await store.dismissMatch(req.actor, req.body || {}))
+    },
+    async restoreMatch(req, res) {
+      res.json(await store.restoreMatch(req.actor, req.body || {}))
+    },
+    async sendCaseMessage(req, res) {
+      res.status(201).json(await store.sendCaseMessage(req.actor, req.params.reportId, req.body || {}))
+    },
+    async updateCaseRequestStatus(req, res) {
+      res.json(await store.updateCaseRequestStatus(req.actor, req.params.reportId, req.params.messageId, req.body || {}))
+    },
+    async readCaseMessages(req, res) {
+      res.json(await store.readCaseMessages(req.actor, req.params.reportId, req.body || {}))
     },
   }
 }

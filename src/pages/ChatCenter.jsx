@@ -1,222 +1,697 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Bell, ImagePlus, MessageSquare, Send } from 'lucide-react'
+import {
+  ArrowLeft, ExternalLink, FileCheck2, LoaderCircle, MessageSquare,
+  Paperclip, Search, Send, ShieldCheck, X,
+} from 'lucide-react'
 import { CatIcon, Need, roles } from '../components/Layout'
-import PhotoInput from '../components/PhotoInput'
+import { request } from '../config/api'
+import { readImageFile } from '../components/chatImage'
+import { chatImageUploadError } from '../../backend/schema/chatImageFormat.js'
 
-function ItemMini({ item }) {
-  if (!item) return null
-  return <span className="mini-art">
-    {item.photo ? <img src={item.photo} alt={item.name}/> : <CatIcon cat={item.cat} size={20}/>}
-  </span>
+function ItemThumb({ item, fallback }) {
+  return (
+    <span className="msg-thumb" aria-hidden="true">
+      {item?.photo ? (
+        <img src={item.photo} alt="" />
+      ) : item ? (
+        <CatIcon cat={item.cat} size={20} />
+      ) : (
+        (fallback || '?').slice(0, 1).toUpperCase()
+      )}
+    </span>
+  )
 }
 
-export default function ChatCenter({ role, items = [], directChats = [], chatUnread = 0, sendDirectMessage, readDirectChat }) {
+function SecureClaimImage({ path, onOpen, onLoad }) {
+  const [src, setSrc] = useState('')
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let url = ''
+    request(path, { signal: controller.signal, responseType: 'blob' }).then(blob => {
+      if (controller.signal.aborted) return
+      url = URL.createObjectURL(blob)
+      setSrc(url)
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true)
+    })
+    return () => {
+      controller.abort()
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [path, attempt])
+
+  if (failed) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+        <span>Gambar gagal dimuat.</span>
+        <button type="button" className="msg-action-btn" onClick={() => { setFailed(false); setAttempt(a => a + 1) }}>
+          Muat ulang
+        </button>
+      </div>
+    )
+  }
+  if (!src) return <span style={{ fontSize: 12, opacity: 0.8 }}>Memuat gambar…</span>
+  return (
+    <button type="button" className="msg-bubble-img-btn" aria-label="Perbesar gambar lampiran" onClick={() => onOpen(src)}>
+      <img className="msg-bubble-img" src={src} alt="Lampiran foto chat" onLoad={onLoad} />
+    </button>
+  )
+}
+
+export default function ChatCenter({
+  role,
+  items = [],
+  directChats = [],
+  caseThreads = [],
+  chatUnread = 0,
+  sendDirectMessage,
+  readDirectChat,
+  sendClaimMessage,
+  sendCaseMessage,
+  readCaseMessages,
+  act,
+}) {
   const [params, setParams] = useSearchParams()
   const queryPeer = params.get('akun') || ''
+  const queryClaim = params.get('klaim') || ''
+  const queryCase = Number(params.get('kasus')) || 0
   const queryItem = Number(params.get('barang')) || 0
-  const [selected, setSelected] = useState(() => (queryPeer && queryItem ? { peerId: queryPeer, itemId: queryItem } : null))
+
+  const [filter, setFilter] = useState('all') // all | unread | report | claim | case
+  const [search, setSearch] = useState('')
+  const [mobileRoomOpen, setMobileRoomOpen] = useState(() => Boolean(queryCase || (queryPeer && queryItem) || (queryClaim && queryItem)))
+  const [activeKey, setActiveKey] = useState(() => {
+    if (queryCase) return `case:${queryCase}`
+    if (queryClaim && queryItem) return `claim:${queryItem}:${queryClaim}`
+    if (queryPeer && queryItem) return `report:${queryItem}:${queryPeer}`
+    return ''
+  })
+
   const [text, setText] = useState('')
-  const [attachment, setAttachment] = useState()
-  const [showPhoto, setShowPhoto] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [attachment, setAttachment] = useState(null)
+  const [readingImg, setReadingImg] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState('')
+  const [lightboxSrc, setLightboxSrc] = useState('')
+
+  const pickerRef = useRef(null)
+  const scrollRef = useRef(null)
   const markedRef = useRef('')
+  const requestIdRef = useRef(null)
 
-  const contactableReports = items.filter(item => !item.inArchive && !item.cancelled && item.contactPeer)
-  const claimThreads = items.flatMap(item => item.claims.map((claim, index) => ({ item, claim, index })))
-  const unreadDirect = directChats.filter(chat => chat.unread > 0)
-  const unreadClaims = claimThreads.filter(({ claim }) => claim.unread > 0)
+  const itemMap = new Map(items.map(i => [i.id, i]))
 
-  const fallbackChat = unreadDirect[0] || directChats[0] || null
-  const activePeerId = selected?.peerId || queryPeer || fallbackChat?.peer.id || ''
-  const activeItemId = selected?.itemId || queryItem || fallbackChat?.itemId || 0
+  // Build unified thread list (merge report chat into claim chat when item & peer are identical)
+  const unifiedThreads = []
+  const seenKeys = new Set()
+  const directChatByItemPeer = new Map(directChats.map(c => [`${c.itemId}:${c.peer.id}`, c]))
+  const mergedDirectToClaimKey = new Map()
 
-  const activeChat = directChats.find(chat => chat.peer.id === activePeerId && chat.itemId === activeItemId) || null
-  const linkedItem = activeItemId ? items.find(item => item.id === activeItemId) || null : null
-  const activePeer = activeChat?.peer || (linkedItem?.contactPeer?.id === activePeerId ? linkedItem.contactPeer : null)
+  for (const item of items) {
+    for (let idx = 0; idx < (item.claims || []).length; idx += 1) {
+      const claim = item.claims[idx]
+      const key = `claim:${item.id}:${claim.id}`
+      const peerUserId = claim.mine ? item.custodianId : claim.claimantId
+      const directKey = peerUserId ? `${item.id}:${peerUserId}` : ''
+      const priorDirect = directKey ? directChatByItemPeer.get(directKey) : null
+      if (priorDirect) mergedDirectToClaimKey.set(directKey, key)
 
-  useEffect(() => {
-    if (queryPeer && queryItem) setSelected({ peerId: queryPeer, itemId: queryItem })
-  }, [queryPeer, queryItem])
+      const priorMsgs = (priorDirect?.messages || []).map(m => ({ ...m, _source: 'report' }))
+      const claimMsgs = (claim.messages || []).map(m => ({ ...m, _source: 'claim' }))
+      const mergedMessages = priorMsgs.length > 0
+        ? [
+            ...priorMsgs,
+            { id: `divider:${claim.id}`, _divider: true, text: 'Klaim diajukan — percakapan berlanjut pada berkas klaim' },
+            ...claimMsgs,
+          ]
+        : claimMsgs
 
-  useEffect(() => {
-    if (!activeChat || activeChat.unread <= 0) return
-    const key = `${activeChat.peer.id}:${activeChat.itemId}:${activeChat.messages.length}`
-    if (markedRef.current === key) return
-    markedRef.current = key
-    readDirectChat(activeChat.peer.id, activeChat.itemId)
-  }, [activeChat, readDirectChat])
-
-  function chooseThread(peerId, itemId) {
-    if (!peerId || !itemId) {
-      setSelected(null)
-      setParams({}, { replace: true })
-      return
-    }
-    setSelected({ peerId, itemId })
-    setParams({ akun: peerId, barang: String(itemId) }, { replace: true })
-  }
-
-  async function submit(event) {
-    event.preventDefault()
-    if (!activePeer || !linkedItem || busy) return
-    if (!text.trim() && !attachment) return
-    setBusy(true)
-    try {
-      const ok = await sendDirectMessage(activePeer.id, {
-        text: text.trim() || undefined,
-        attachment,
-        itemId: linkedItem.id,
+      const lastMsg = claimMsgs.at(-1) || priorMsgs.at(-1) || null
+      const peerName = claim.mine
+        ? (item.keeper || priorDirect?.peer?.name || 'Penyimpan barang')
+        : (claim.claimantName || priorDirect?.peer?.name || `Pengaju klaim #${idx + 1}`)
+      unifiedThreads.push({
+        key,
+        kind: 'claim',
+        itemId: item.id,
+        item,
+        claim,
+        mergedDirectPeerId: priorDirect?.peer?.id || null,
+        mergedDirectUnread: priorDirect?.unread || 0,
+        peer: { id: claim.id, name: peerName, role: claim.mine ? (item.holder === 'petugas' ? 'staff' : 'user') : 'user' },
+        unread: (claim.unread || 0) + (priorDirect?.unread || 0),
+        messages: mergedMessages,
+        lastTime: lastMsg?.time || '',
+        lastPreview: lastMsg
+          ? `${(lastMsg._source === 'report' ? lastMsg.mine : (claim.mine && lastMsg.by === 'Pengaju') || (item.holds && lastMsg.by === 'Penyimpan')) ? 'Anda: ' : ''}${lastMsg.text || 'Mengirim gambar'}`
+          : `Status klaim: ${claim.state}`,
+        statusLabel: claim.state,
       })
-      if (ok) {
-        setText('')
-        setAttachment(undefined)
-        setShowPhoto(false)
-      }
-    } finally {
-      setBusy(false)
     }
   }
 
-  const selectValue = activePeerId && activeItemId ? `${activeItemId}:${activePeerId}` : ''
-  const peerRoleLabel = linkedItem
-    ? (linkedItem.type === 'hilang'
-      ? (linkedItem.owner === 'saya' ? 'Penemu / responden' : 'Pelapor kehilangan')
-      : (linkedItem.holds ? 'Penanya / calon pemilik' : 'Penyimpan laporan'))
-    : ''
+  for (const chat of directChats) {
+    const directKey = `${chat.itemId}:${chat.peer.id}`
+    if (mergedDirectToClaimKey.has(directKey)) continue
+    const item = itemMap.get(chat.itemId) || null
+    const key = `report:${chat.itemId}:${chat.peer.id}`
+    seenKeys.add(key)
+    const last = chat.messages.at(-1)
+    unifiedThreads.push({
+      key,
+      kind: 'report',
+      itemId: chat.itemId,
+      item,
+      peer: chat.peer,
+      unread: chat.unread || 0,
+      messages: (chat.messages || []).map(m => ({ ...m, _source: 'report' })),
+      lastTime: last?.time || '',
+      lastPreview: last ? `${last.mine ? 'Anda: ' : ''}${last.text || 'Mengirim gambar'}` : 'Belum ada pesan',
+      statusLabel: item?.status || '',
+      chat,
+    })
+  }
 
-  return <Need role={role} roles={['user', 'staff', 'admin']}>
-    <header className="workspace-head">
-      <div>
-        <h1>Chat laporan &amp; kehilangan</h1>
-        <p>Hubungi pemilik laporan temuan atau pelapor barang yang kehilangan.</p>
-      </div>
-      {chatUnread > 0 && <span className="chat-notif-pill" role="status"><Bell size={15}/> {chatUnread} pesan belum dibaca</span>}
-    </header>
+  // If deep-linked to a new direct report chat that doesn't exist yet (and isn't already merged into a claim)
+  if (queryPeer && queryItem) {
+    const directKey = `${queryItem}:${queryPeer}`
+    const draftKey = `report:${queryItem}:${queryPeer}`
+    if (!seenKeys.has(draftKey) && !mergedDirectToClaimKey.has(directKey)) {
+      const item = itemMap.get(queryItem) || null
+      if (item?.contactPeer?.id === queryPeer) {
+        seenKeys.add(draftKey)
+        unifiedThreads.unshift({
+          key: draftKey,
+          kind: 'report',
+          itemId: queryItem,
+          item,
+          peer: item.contactPeer,
+          unread: 0,
+          messages: [],
+          lastTime: 'Baru',
+          lastPreview: 'Mulai percakapan baru terkait barang ini',
+          statusLabel: item.status,
+          chat: null,
+        })
+      }
+    }
+  }
 
-    {(unreadDirect.length > 0 || unreadClaims.length > 0) && (
-      <section className="box chat-notif-box" aria-label="Notifikasi chat">
-        <h2>Notifikasi pesan baru</h2>
-        <div className="chat-notif-list">
-          {unreadDirect.map(chat => {
-            const chatItem = items.find(i => i.id === chat.itemId)
-            return (
-              <button key={chat.id} type="button" className="chat-notif-item" onClick={() => chooseThread(chat.peer.id, chat.itemId)}>
-                <span><b>{chatItem?.name || 'Laporan #' + chat.itemId}</b> · {chat.peer.name}: {chat.messages.at(-1)?.text || 'Mengirim foto'}</span>
-                <span className="nav-badge chat-badge">{chat.unread} baru</span>
-              </button>
-            )
-          })}
-          {unreadClaims.map(({ item, claim }) => (
-            <Link key={claim.id} className="chat-notif-item" to={'/klaim/' + item.id + '/chat?klaim=' + claim.id}>
-              <span><b>Klaim {item.name}</b> · {claim.messages.at(-1)?.text || 'Pesan baru'}</span>
-              <span className="nav-badge chat-badge">{claim.unread} baru</span>
-            </Link>
-          ))}
-        </div>
-      </section>
-    )}
+  // Add Admin Case Communication threads (Komunikasi Kasus)
+  for (const ct of caseThreads) {
+    const item = itemMap.get(ct.reportId) || null
+    const key = `case:${ct.reportId}`
+    const last = (ct.messages || []).at(-1)
+    unifiedThreads.push({
+      key,
+      kind: 'case',
+      itemId: ct.reportId,
+      item,
+      caseThread: ct,
+      peer: { id: `admin:${ct.reportId}`, name: 'Admin FindBack', role: 'admin' },
+      unread: ct.unread || 0,
+      openRequests: ct.openRequests || 0,
+      messages: (ct.messages || []).map(m => ({ ...m, _source: 'case' })),
+      lastTime: last?.time || '',
+      lastPreview: last ? `${last.mine ? 'Anda: ' : 'Admin: '}${last.text || 'Mengirim lampiran'}` : 'Komunikasi Kasus Resmi',
+      statusLabel: ct.openRequests > 0 ? `${ct.openRequests} permintaan keterangan` : (item?.status || 'Pemeriksaan Kasus'),
+    })
+  }
 
-    <div className="chat-hub">
-      <aside className="box chat-sidebar">
-        <label className="chat-start-label">Hubungi pemilik atau pelapor laporan
-          <select value={contactableReports.some(i => `${i.id}:${i.contactPeer.id}` === selectValue) ? selectValue : ''} onChange={e => {
-            const [itemId, peerId] = e.target.value.split(':')
-            chooseThread(peerId || '', Number(itemId) || 0)
-          }}>
-            <option value="">Pilih laporan barang…</option>
-            {contactableReports.map(item => (
-              <option key={item.id} value={`${item.id}:${item.contactPeer.id}`}>
-                [{item.type === 'hilang' ? 'Hilang' : 'Temuan'}] {item.name} — {item.contactPeer.name}
-              </option>
-            ))}
-          </select>
-        </label>
+  unifiedThreads.sort((a, b) => (b.unread - a.unread) || ((b.openRequests || 0) - (a.openRequests || 0)) || (b.messages.length - a.messages.length))
 
-        <section className="chat-group">
-          <h2>Chat laporan aktif</h2>
-          {directChats.length ? directChats.map(chat => {
-            const chatItem = items.find(i => i.id === chat.itemId)
-            const last = chat.messages.at(-1)
-            const isSelected = chat.peer.id === activePeerId && chat.itemId === activeItemId
-            return (
-              <button key={chat.id} type="button" className={'chat-thread' + (isSelected ? ' is-active' : '')} onClick={() => chooseThread(chat.peer.id, chat.itemId)}>
-                <ItemMini item={chatItem}/>
-                <span className="chat-thread-body">
-                  <span className="chat-thread-top">
-                    <b>{chatItem?.name || 'Laporan #' + chat.itemId}</b>
-                    {chat.unread > 0 && <span className="nav-badge chat-badge">{chat.unread}</span>}
-                  </span>
-                  <small>{chat.peer.name} · {last ? (last.mine ? 'Kamu: ' : '') + (last.text || 'Foto terlampir') : 'Belum ada pesan'}</small>
-                </span>
-              </button>
-            )
-          }) : <p className="meta">Belum ada percakapan laporan.</p>}
-        </section>
+  useEffect(() => {
+    if (queryCase) {
+      setActiveKey(`case:${queryCase}`)
+      setMobileRoomOpen(true)
+    } else if (queryClaim && queryItem) {
+      setActiveKey(`claim:${queryItem}:${queryClaim}`)
+      setMobileRoomOpen(true)
+    } else if (queryPeer && queryItem) {
+      const mergedKey = mergedDirectToClaimKey.get(`${queryItem}:${queryPeer}`)
+      setActiveKey(mergedKey || `report:${queryItem}:${queryPeer}`)
+      setMobileRoomOpen(true)
+    }
+  }, [queryCase, queryPeer, queryClaim, queryItem])
 
-        <section className="chat-group">
-          <h2>Chat klaim barang</h2>
-          {claimThreads.length ? claimThreads.map(({ item, claim, index }) => (
-            <Link key={claim.id} className="chat-thread" to={'/klaim/' + item.id + '/chat?klaim=' + claim.id}>
-              <ItemMini item={item}/>
-              <span className="chat-thread-body">
-                <span className="chat-thread-top">
-                  <b>{item.name}</b>
-                  {claim.unread > 0 && <span className="nav-badge chat-badge">{claim.unread}</span>}
-                </span>
-                <small>{claim.mine ? 'Klaim saya' : 'Berkas klaim ' + (index + 1)} · {claim.state}</small>
-              </span>
-            </Link>
-          )) : <p className="meta">Belum ada percakapan klaim aktif.</p>}
-        </section>
-      </aside>
+  const activeThread = unifiedThreads.find(t => t.key === activeKey) || unifiedThreads[0] || null
 
-      <section className="box chat-room">
-        {activePeer && linkedItem ? <>
-          <header className="chat-room-head">
-            <span className="chat-avatar" aria-hidden="true">{activePeer.name.slice(0, 1).toUpperCase()}</span>
-            <div>
-              <h2>{activePeer.name}</h2>
-              <small className="meta">{peerRoleLabel} · {roles[activePeer.role]}</small>
+  const filteredThreads = unifiedThreads.filter(t => {
+    if (filter === 'unread' && t.unread <= 0) return false
+    if (filter === 'report' && t.kind !== 'report') return false
+    if (filter === 'claim' && t.kind !== 'claim') return false
+    if (filter === 'case' && t.kind !== 'case') return false
+    if (search.trim()) {
+      const q = search.trim().toLowerCase()
+      const hay = `${t.peer.name} ${t.item?.name || ''} ${t.statusLabel}`.toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+
+  // Mark active thread as read
+  useEffect(() => {
+    if (!activeThread || activeThread.unread <= 0) return
+    const sig = `${activeThread.key}:${activeThread.messages.length}`
+    if (markedRef.current === sig) return
+    markedRef.current = sig
+    if (activeThread.kind === 'case') {
+      if (readCaseMessages) readCaseMessages(activeThread.itemId)
+    } else if (activeThread.kind === 'report') {
+      readDirectChat(activeThread.peer.id, activeThread.itemId)
+    } else if (activeThread.kind === 'claim' && !activeThread.claim.chatReadOnly) {
+      if (activeThread.claim.unread > 0) act(activeThread.itemId, 'read-chat', { claim: activeThread.claim.id })
+      if (activeThread.mergedDirectPeerId && activeThread.mergedDirectUnread > 0) {
+        readDirectChat(activeThread.mergedDirectPeerId, activeThread.itemId)
+      }
+    }
+  }, [activeThread, readDirectChat, readCaseMessages, act])
+
+  // Scroll to bottom when messages change
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    }
+  }, [activeThread?.key, activeThread?.messages?.length])
+
+  function selectThread(thread) {
+    setActiveKey(thread.key)
+    setMobileRoomOpen(true)
+    setSendError('')
+    setAttachment(null)
+    requestIdRef.current = null
+    if (thread.kind === 'case') {
+      setParams({ kasus: String(thread.itemId) }, { replace: true })
+    } else if (thread.kind === 'report') {
+      setParams({ akun: thread.peer.id, barang: String(thread.itemId) }, { replace: true })
+    } else {
+      setParams({ klaim: thread.claim.id, barang: String(thread.itemId) }, { replace: true })
+    }
+  }
+
+  async function handleSelectImage(event) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+    setReadingImg(true)
+    setSendError('')
+    try {
+      const read = await readImageFile(file, activeThread?.kind)
+      setAttachment(read)
+      requestIdRef.current = null
+    } catch (err) {
+      setSendError(err.message || chatImageUploadError)
+    } finally {
+      setReadingImg(false)
+    }
+  }
+
+  // Determine read-only & custody transfer state
+  const linkedItem = activeThread?.item || null
+  const isArchived = Boolean(!linkedItem || linkedItem.inArchive || linkedItem.returned)
+  const custodyTransferred = Boolean(
+    activeThread?.kind === 'report' &&
+    linkedItem?.type === 'temuan' &&
+    !linkedItem.holds &&
+    linkedItem.contactPeer &&
+    linkedItem.contactPeer.id !== activeThread.peer.id,
+  )
+  const isReadOnly = Boolean(
+    activeThread?.kind === 'case'
+      ? false
+      : (isArchived || custodyTransferred || activeThread?.claim?.chatReadOnly),
+  )
+
+  // Check if user already has a claim on this report when chatting on a report thread
+  const myExistingClaim = activeThread?.kind === 'report' && linkedItem
+    ? (linkedItem.claims || []).find(c => c.mine)
+    : null
+
+  async function handleSend(event) {
+    event.preventDefault()
+    if (!activeThread || isReadOnly || sending || readingImg) return
+    if (!text.trim() && !attachment) return
+    requestIdRef.current ||= crypto.randomUUID()
+    setSending(true)
+    setSendError('')
+    try {
+      if (activeThread.kind === 'case') {
+        const ok = await sendCaseMessage(activeThread.itemId, {
+          text: text.trim() || undefined,
+          attachment: attachment?.dataUrl,
+        })
+        if (!ok) {
+          setSendError('Tanggapan gagal dikirim. Silakan coba lagi.')
+          return
+        }
+      } else if (activeThread.kind === 'report') {
+        const ok = await sendDirectMessage(activeThread.peer.id, {
+          text: text.trim() || undefined,
+          attachment: attachment?.dataUrl,
+          itemId: activeThread.itemId,
+          requestId: requestIdRef.current,
+        })
+        if (!ok) {
+          setSendError('Pesan gagal dikirim. Silakan coba lagi.')
+          return
+        }
+      } else {
+        await sendClaimMessage(activeThread.itemId, {
+          claim: activeThread.claim.id,
+          text: text.trim(),
+          image: attachment ? { type: attachment.type, data: attachment.data } : undefined,
+          requestId: requestIdRef.current,
+        })
+      }
+      setText('')
+      setAttachment(null)
+      requestIdRef.current = null
+    } catch (err) {
+      setSendError(err?.message || 'Pesan gagal dikirim. Periksa koneksi Anda dan coba lagi.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <Need role={role} roles={['user', 'staff']}>
+      <div className={`msg-shell${mobileRoomOpen && activeThread ? ' is-room-open' : ''}`}>
+        {/* LEFT PANEL: UNIFIED INBOX */}
+        <aside className="msg-inbox" aria-label="Daftar percakapan">
+          <div className="msg-inbox-head">
+            <div className="msg-inbox-title">
+              <h1>Pesan</h1>
+              {chatUnread > 0 && <span className="msg-unread-pill">{chatUnread} belum dibaca</span>}
             </div>
-          </header>
+            <div className="msg-search-wrap">
+              <Search size={14} aria-hidden="true" />
+              <input
+                className="msg-search-input"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Cari barang atau lawan bicara…"
+                aria-label="Cari percakapan"
+              />
+            </div>
+            <div className="msg-filters" role="group" aria-label="Filter percakapan">
+              {[
+                ['all', 'Semua'],
+                ['unread', 'Belum dibaca'],
+                ['report', 'Laporan'],
+                ['claim', 'Klaim'],
+                ['case', 'Kasus'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`msg-filter-btn${filter === id ? ' is-active' : ''}`}
+                  onClick={() => setFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
 
-          <Link className="chat-linked-item" to={'/barang/' + linkedItem.id}>
-            <ItemMini item={linkedItem}/>
-            <span><b>[{linkedItem.type === 'hilang' ? 'Hilang' : 'Temuan'}] {linkedItem.name}</b><small>{linkedItem.loc} · {linkedItem.status}</small></span>
-          </Link>
-
-          <div className="chat chat-room-messages">
-            {!activeChat?.messages.length ? (
-              <p className="meta">Mulai percakapan terkait {linkedItem.name} dengan {activePeer.name}.</p>
-            ) : activeChat.messages.map(m => (
-              <div key={m.id} className={'msg' + (m.mine ? ' me' : '')}>
-                <strong>{m.mine ? 'Kamu' : m.byName}</strong>
-                {m.text && <div>{m.text}</div>}
-                {m.attachment && <img className="evidence-photo chat-photo" src={m.attachment} alt="Lampiran foto chat"/>}
-                <small className="meta">{m.time}</small>
+          <div className="msg-thread-list">
+            {filteredThreads.length > 0 ? filteredThreads.map(thread => {
+              const active = activeThread?.key === thread.key
+              return (
+                <button
+                  key={thread.key}
+                  type="button"
+                  className={`msg-thread${active ? ' is-active' : ''}`}
+                  onClick={() => selectThread(thread)}
+                >
+                  <ItemThumb item={thread.item} fallback={thread.peer.name} />
+                  <div className="msg-thread-main">
+                    <div className="msg-thread-row">
+                      <span className="msg-thread-peer">{thread.peer.name}</span>
+                      <span className="msg-thread-time">{thread.lastTime}</span>
+                    </div>
+                    <div className="msg-thread-item">
+                      <span className={`msg-kind-tag${thread.kind === 'claim' || thread.kind === 'case' ? ' is-claim' : ''}`}>
+                        {thread.kind === 'case' ? 'Kasus' : thread.kind === 'claim' ? 'Klaim' : 'Laporan'}
+                      </span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {thread.item?.name || `Laporan #${thread.itemId}`}
+                      </span>
+                    </div>
+                    <div className="msg-thread-row">
+                      <span className="msg-thread-preview">{thread.lastPreview}</span>
+                      {thread.unread > 0 && <span className="msg-thread-badge">{thread.unread}</span>}
+                    </div>
+                  </div>
+                </button>
+              )
+            }) : (
+              <div className="msg-empty">
+                <MessageSquare size={26} />
+                <h3>Tidak ada percakapan</h3>
+                <p>
+                  {unifiedThreads.length === 0
+                    ? 'Mulai percakapan dengan menekan tombol Hubungi pada halaman detail laporan barang.'
+                    : 'Tidak ada percakapan yang cocok dengan filter atau pencarian Anda.'}
+                </p>
               </div>
-            ))}
+            )}
           </div>
+        </aside>
 
-          <form className="chat-compose-wrap" onSubmit={submit}>
-            {showPhoto && <PhotoInput label="Foto lampiran (opsional)" preview={attachment} onChange={setAttachment}/>}
-            <div className="compose">
-              <button type="button" className="btn alt sm" aria-label="Lampirkan foto" aria-pressed={showPhoto} onClick={() => setShowPhoto(v => !v)}>
-                <ImagePlus size={17}/>
-              </button>
-              <input aria-label="Pesan ke akun" placeholder={'Tulis pesan untuk ' + activePeer.name + '…'} maxLength={1000} value={text} onChange={e => setText(e.target.value)}/>
-              <button className="btn" disabled={busy || (!text.trim() && !attachment)}><Send size={16}/> Kirim</button>
+        {/* RIGHT PANEL: CONVERSATION ROOM */}
+        <section className="msg-room" aria-label="Ruang percakapan">
+          {activeThread && linkedItem ? (
+            <>
+              <header className="msg-room-head">
+                <div className="msg-room-head-left">
+                  <button
+                    type="button"
+                    className="msg-back-btn"
+                    aria-label="Kembali ke daftar percakapan"
+                    onClick={() => setMobileRoomOpen(false)}
+                  >
+                    <ArrowLeft size={16} />
+                  </button>
+                  <ItemThumb item={linkedItem} fallback={activeThread.peer.name} />
+                  <div className="msg-room-meta">
+                    <h2>{activeThread.peer.name}</h2>
+                    <div className="msg-room-sub">
+                      <span>{roles[activeThread.peer.role] || 'Pengguna'}</span>
+                      <span>·</span>
+                      <span>{linkedItem.name}</span>
+                      <span>·</span>
+                      <strong>{activeThread.statusLabel}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="msg-room-actions">
+                  <Link className="msg-action-btn" to={`/barang/${linkedItem.id}`}>
+                    Detail Barang <ExternalLink size={12} />
+                  </Link>
+                  {activeThread.kind === 'claim' && (
+                    <Link className="msg-action-btn is-primary" to={`/klaim/${linkedItem.id}/chat?klaim=${activeThread.claim.id}`}>
+                      <FileCheck2 size={13} /> Detail Klaim
+                    </Link>
+                  )}
+                  {activeThread.kind === 'report' && myExistingClaim && (
+                    <Link className="msg-action-btn is-primary" to={`/klaim/${linkedItem.id}/chat?klaim=${myExistingClaim.id}`}>
+                      <FileCheck2 size={13} /> Detail Klaim
+                    </Link>
+                  )}
+                  {activeThread.kind === 'report' && !myExistingClaim && linkedItem.canClaim && (
+                    <Link className="msg-action-btn is-primary" to={`/klaim/${linkedItem.id}`}>
+                      <ShieldCheck size={13} /> Ajukan Klaim
+                    </Link>
+                  )}
+                  {activeThread.kind === 'report' && linkedItem.type === 'hilang' && !linkedItem.inArchive && linkedItem.owner !== 'saya' && (
+                    <Link className="msg-action-btn is-primary" to={`/lapor/temuan?hilang=${linkedItem.id}`}>
+                      Saya Menemukan
+                    </Link>
+                  )}
+                </div>
+              </header>
+
+              {custodyTransferred && (
+                <div className="msg-context-banner" role="status">
+                  <span>Barang ini telah dititipkan ke petugas. Percakapan lama bersifat baca saja.</span>
+                  <button
+                    type="button"
+                    className="msg-action-btn is-primary"
+                    onClick={() => selectThread({
+                      key: `report:${linkedItem.id}:${linkedItem.contactPeer.id}`,
+                      kind: 'report',
+                      itemId: linkedItem.id,
+                      item: linkedItem,
+                      peer: linkedItem.contactPeer,
+                    })}
+                  >
+                    Hubungi Petugas ({linkedItem.contactPeer.name})
+                  </button>
+                </div>
+              )}
+
+              {isArchived && (
+                <div className="msg-context-banner" role="status">
+                  <span>Transaksi laporan ini telah selesai atau diarsipkan. Riwayat percakapan hanya dapat dibaca.</span>
+                  {linkedItem.canComplain && (
+                    <Link className="msg-action-btn" to={`/barang/${linkedItem.id}`}>
+                      Ajukan Pengaduan
+                    </Link>
+                  )}
+                </div>
+              )}
+
+              <div ref={scrollRef} className="msg-scroll" role="log" aria-label="Riwayat pesan">
+                {activeThread.messages.length === 0 ? (
+                  <div className="msg-empty">
+                    <MessageSquare size={24} />
+                    <h3>Belum ada pesan</h3>
+                    <p>
+                      Kirim pesan pertama terkait <strong>{linkedItem.name}</strong> kepada {activeThread.peer.name}.
+                    </p>
+                  </div>
+                ) : activeThread.messages.map((m, idx) => {
+                  if (m._divider) {
+                    return (
+                      <div key={m.id || idx} style={{ textAlign: 'center', margin: '8px 0' }}>
+                        <span style={{ display: 'inline-block', padding: '4px 12px', borderRadius: 999, fontSize: 12, background: 'var(--surface-alt)', border: '1px solid var(--line)', color: 'var(--muted)' }}>
+                          {m.text}
+                        </span>
+                      </div>
+                    )
+                  }
+                  const isCaseMsg = m._source === 'case' || activeThread.kind === 'case'
+                  const isReportMsg = m._source === 'report' || activeThread.kind === 'report'
+                  const isMine = (isReportMsg || isCaseMsg)
+                    ? Boolean(m.mine)
+                    : Boolean((activeThread.claim.mine && m.by === 'Pengaju') || (linkedItem.holds && m.by === 'Penyimpan'))
+                  return (
+                    <div key={m.id || idx} className={`msg-bubble-row${isMine ? ' is-mine' : ''}`}>
+                      <div className="msg-bubble">
+                        {isCaseMsg && m.kind === 'admin_request' && (
+                          <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 4, opacity: 0.9 }}>
+                            Permintaan Keterangan Resmi Admin
+                            {m.requestStatus === 'ANSWERED' ? ' · Sudah dijawab' : m.requestStatus === 'REVIEWED' ? ' · Selesai diperiksa' : m.overdue ? ' · Melewati batas waktu' : ' · Menunggu tanggapan Anda'}
+                          </div>
+                        )}
+                        {(isReportMsg || isCaseMsg) && m.attachment && (
+                          <button
+                            type="button"
+                            className="msg-bubble-img-btn"
+                            aria-label="Perbesar lampiran foto"
+                            onClick={() => setLightboxSrc(m.attachment)}
+                          >
+                            <img className="msg-bubble-img" src={m.attachment} alt="Lampiran foto chat" />
+                          </button>
+                        )}
+                        {activeThread.kind === 'claim' && m.hasImage && (
+                          <SecureClaimImage
+                            path={`/items/${linkedItem.id}/claims/${activeThread.claim.id}/messages/${m.id}/image`}
+                            onOpen={setLightboxSrc}
+                            onLoad={() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight }}
+                          />
+                        )}
+                        {m.text && <span>{m.text}</span>}
+                      </div>
+                      <span className="msg-bubble-time">{m.time}</span>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {!isReadOnly && (
+                <form className="msg-composer" onSubmit={handleSend} aria-busy={sending}>
+                  {attachment && (
+                    <div className="msg-attach-preview">
+                      <img src={attachment.dataUrl} alt="Pratinjau lampiran" />
+                      <span>{attachment.name}</span>
+                      <button
+                        type="button"
+                        className="msg-icon-btn"
+                        aria-label="Batalkan lampiran"
+                        disabled={sending}
+                        onClick={() => { setAttachment(null); requestIdRef.current = null }}
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                  )}
+                  {sendError && <div className="msg-error-line" role="alert">{sendError}</div>}
+                  <div className="msg-compose-bar">
+                    <button
+                      type="button"
+                      className="msg-icon-btn"
+                      aria-label="Lampirkan gambar"
+                      disabled={readingImg || sending}
+                      onClick={() => pickerRef.current?.click()}
+                    >
+                      <Paperclip size={17} />
+                    </button>
+                    <input
+                      ref={pickerRef}
+                      type="file"
+                      accept=".jpg,.jpeg,.png,.webp"
+                      hidden
+                      onChange={handleSelectImage}
+                    />
+                    <input
+                      className="msg-compose-input"
+                      value={text}
+                      onChange={e => { setText(e.target.value); setSendError('') }}
+                      placeholder={`Tulis pesan untuk ${activeThread.peer.name}…`}
+                      maxLength={1000}
+                      disabled={sending}
+                      aria-label="Tulis pesan"
+                    />
+                    <button
+                      type="submit"
+                      className="msg-send-btn"
+                      disabled={sending || readingImg || (!text.trim() && !attachment)}
+                    >
+                      {sending ? <LoaderCircle size={15} className="chat-spinner" /> : <Send size={15} />}
+                      {sending ? 'Mengirim…' : 'Kirim'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </>
+          ) : (
+            <div className="msg-empty">
+              <MessageSquare size={32} />
+              <h3>Pilih percakapan</h3>
+              <p>
+                Pilih percakapan di sebelah kiri atau buka halaman detail laporan barang untuk menghubungi pelapor, penemu, atau petugas.
+              </p>
+              <Link className="msg-action-btn is-primary" to="/">Lihat Daftar Barang</Link>
             </div>
-          </form>
-        </> : (
-          <div className="empty chat-empty">
-            <MessageSquare size={32}/>
-            <h3>Pilih laporan untuk mulai chat</h3>
-            <p className="meta">Pilih laporan barang hilang atau temuan di sebelah kiri untuk menghubungi pelapor atau penyimpan barang.</p>
-          </div>
-        )}
-      </section>
-    </div>
-  </Need>
+          )}
+        </section>
+      </div>
+
+      {lightboxSrc && (
+        <div
+          className="msg-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pratinjau gambar lampiran"
+          onClick={e => { if (e.target === e.currentTarget) setLightboxSrc('') }}
+        >
+          <button
+            type="button"
+            className="msg-lightbox-close"
+            aria-label="Tutup gambar"
+            onClick={() => setLightboxSrc('')}
+          >
+            <X size={20} />
+          </button>
+          <img src={lightboxSrc} alt="Gambar lampiran ukuran penuh" />
+        </div>
+      )}
+    </Need>
+  )
 }
