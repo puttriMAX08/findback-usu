@@ -15,13 +15,9 @@ export function parseReportDate(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null
 }
 
-const DAY = 86400000
-export function dateLabel(value, today) {
+export function dateLabel(value) {
   const date = parseReportDate(value)
   if (!date) return 'Tanggal tidak valid'
-  const daysAgo = (parseReportDate(today) - date) / DAY
-  if (daysAgo === 0) return 'Hari ini'
-  if (daysAgo === 1) return 'Kemarin'
-  if (daysAgo > 1 && daysAgo < 7) return daysAgo + ' hari lalu'
-  return date.toLocaleDateString('id-ID', {timeZone:'UTC', day:'numeric', month:'short', year:'numeric'})
+  const [yyyy, mm, dd] = value.split('-')
+  return `${dd}/${mm}/${yyyy}`
 }
