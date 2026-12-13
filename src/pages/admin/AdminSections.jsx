@@ -2190,7 +2190,7 @@ export function AdminNotificationsSection({
                     flexWrap: 'wrap',
                     padding: '12px 14px',
                     borderRadius: 10,
-                    border: `1px solid ${n.read ? 'var(--adm-border)' : 'var(--adm-accent)'}`,
+                    border: `1px solid ${n.read ? 'var(--adm-border)' : 'var(--adm-brand)'}`,
                     background: n.read ? 'transparent' : 'rgba(16, 185, 129, 0.06)',
                   }}
                 >

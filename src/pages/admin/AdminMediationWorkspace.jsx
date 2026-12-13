@@ -354,7 +354,7 @@ export default function AdminMediationWorkspace({
           </div>
 
           {/* 5 STRUCTURED TABS */}
-          <div className="adm-tabs" role="tablist" style={{ padding: '0 20px', borderBottom: '1px solid var(--adm-border)' }}>
+          <div className="adm-tabs is-bar" role="tablist">
             {[
               { id: 'overview', label: '1. Ringkasan', icon: FileText },
               { id: 'evidence', label: `2. Bukti & Klaim (${selected.claims.length})`, icon: Scale },
@@ -372,7 +372,7 @@ export default function AdminMediationWorkspace({
                   className={`adm-tab${activeTab === t.id ? ' is-active' : ''}`}
                   onClick={() => setActiveTab(t.id)}
                 >
-                  <Icon size={14} style={{ marginRight: 6, verticalAlign: '-2px' }} />
+                  <Icon size={14} />
                   {t.label}
                 </button>
               )
@@ -561,7 +561,7 @@ export default function AdminMediationWorkspace({
                             textAlign: 'left',
                             padding: '10px 12px',
                             borderRadius: 8,
-                            border: `1px solid ${active ? 'var(--adm-accent)' : 'var(--adm-border)'}`,
+                            border: `1px solid ${active ? 'var(--adm-brand)' : 'var(--adm-border)'}`,
                             background: active ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
                             cursor: 'pointer',
                             color: 'inherit',
@@ -683,7 +683,7 @@ export default function AdminMediationWorkspace({
             {/* TAB 4: KEPUTUSAN MEDIASI ATOMIK */}
             {activeTab === 'decision' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div className="adm-grid-equal">
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12 }}>
                   {[
                     { id: 'approve_one', title: 'Setujui Satu Klaim', desc: 'Tetapkan satu Klaim Terpilih (persetujuan sementara + masa keberatan) dan tolak seluruh klaim pesaing dalam satu keputusan atomik.' },
                     { id: 'reject_all', title: 'Tolak Seluruh Klaim', desc: 'Tolak semua klaim yang masih menunggu dengan alasan masing-masing bila bukti belum memadai.' },
@@ -692,19 +692,28 @@ export default function AdminMediationWorkspace({
                     <label
                       key={opt.id}
                       style={{
-                        display: 'block',
-                        padding: 14,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        margin: 0,
+                        padding: '14px 16px',
                         borderRadius: 10,
-                        border: `1.5px solid ${outcome === opt.id ? 'var(--adm-accent)' : 'var(--adm-border)'}`,
-                        background: outcome === opt.id ? 'rgba(16, 185, 129, 0.08)' : 'transparent',
+                        border: `1.5px solid ${outcome === opt.id ? 'var(--adm-brand)' : 'var(--adm-border)'}`,
+                        background: outcome === opt.id ? 'rgba(16, 185, 129, 0.08)' : 'var(--adm-surface)',
                         cursor: 'pointer',
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <input type="radio" name="mediationOutcome" checked={outcome === opt.id} onChange={() => { setOutcome(opt.id); setConfirmOpen(false) }} />
-                        <strong>{opt.title}</strong>
+                        <input
+                          type="radio"
+                          name="mediationOutcome"
+                          style={{ width: 16, height: 16, margin: 0, flex: 'none' }}
+                          checked={outcome === opt.id}
+                          onChange={() => { setOutcome(opt.id); setConfirmOpen(false) }}
+                        />
+                        <strong style={{ fontSize: 14, lineHeight: 1.3 }}>{opt.title}</strong>
                       </div>
-                      <p style={{ margin: '6px 0 0 22px', fontSize: 12.5, color: 'var(--adm-muted)' }}>{opt.desc}</p>
+                      <p style={{ margin: '0 0 0 24px', fontSize: 12.5, lineHeight: 1.45, color: 'var(--adm-muted)', fontWeight: 400 }}>{opt.desc}</p>
                     </label>
                   ))}
                 </div>
@@ -726,28 +735,32 @@ export default function AdminMediationWorkspace({
                           style={{
                             padding: 14,
                             borderRadius: 10,
-                            border: `1.5px solid ${isPicked ? 'var(--adm-accent)' : 'var(--adm-border)'}`,
+                            border: `1.5px solid ${isPicked ? 'var(--adm-brand)' : 'var(--adm-border)'}`,
                             background: isPicked ? 'rgba(16, 185, 129, 0.06)' : 'transparent',
                           }}
                         >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, margin: 0, cursor: outcome === 'approve_one' ? 'pointer' : 'default' }}>
                               {outcome === 'approve_one' && (
                                 <input
                                   type="radio"
                                   name="selectedClaim"
+                                  style={{ width: 16, height: 16, margin: 0, flex: 'none' }}
                                   checked={isPicked}
                                   onChange={() => setSelectedClaimId(c.id)}
                                   aria-label={`Pilih Klaim #${idx + 1} sebagai Klaim Terpilih`}
                                 />
                               )}
-                              <strong>Klaim #{idx + 1} · {c.claimantName || 'Pengaju'}</strong>
-                            </div>
+                              <strong style={{ fontSize: 14 }}>Klaim #{idx + 1} · {c.claimantName || 'Pengaju'}</strong>
+                            </label>
                             <StatusBadge tone={isPicked ? 'success' : 'danger'}>
                               {outcome === 'approve_one' ? (isPicked ? 'Klaim Terpilih (Disetujui Sementara)' : 'Akan Ditolak') : 'Akan Ditolak'}
                             </StatusBadge>
                           </div>
-                          <p style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--adm-muted)' }}>Bukti: {c.evidence}</p>
+                          <div style={{ margin: '0 0 10px', padding: '8px 12px', borderRadius: 8, background: 'var(--adm-surface-alt, rgba(0,0,0,0.03))', fontSize: 13 }}>
+                            <span style={{ color: 'var(--adm-muted)' }}>Bukti: </span>
+                            <span>{c.evidence}</span>
+                          </div>
                           <div className="adm-field">
                             <label>
                               {isPicked ? 'Alasan persetujuan untuk Klaim Terpilih (wajib)' : `Alasan penolakan untuk ${c.claimantName || 'pengaju'} (wajib)`}
@@ -789,7 +802,7 @@ export default function AdminMediationWorkspace({
                     </button>
                   </div>
                 ) : (
-                  <div className="adm-panel" style={{ borderColor: 'var(--adm-accent)' }}>
+                  <div className="adm-panel" style={{ borderColor: 'var(--adm-brand)' }}>
                     <div className="adm-panel-head"><h2>Konfirmasi Publikasi Keputusan Mediasi</h2></div>
                     <div className="adm-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       <p style={{ margin: 0, fontSize: 13.5 }}>

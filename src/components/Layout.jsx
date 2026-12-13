@@ -18,7 +18,7 @@ export function Navbar({ role, user, logout, unreadNotices = 0, chatUnread = 0 }
   },[dark])
   return <>
     <div className="utility"><div className="wrap"><span><Landmark size={14}/>Fasilkom-TI Universitas Sumatera Utara</span><button onClick={() => guide.current.showModal()}>Panduan layanan <ArrowUpRight size={13}/></button></div></div>
-    <header className="nav"><div className="bar wrap">
+    <header className="nav"><div className={`bar wrap${role === 'staff' ? ' is-staff' : ''}`}>
       <Link to="/" className="logo"><span className="brandmark"><PackageSearch size={28}/></span><span>FindBack <em>Fasilkom-TI</em><small>Universitas Sumatera Utara</small></span></Link>
       <button className="menu-toggle" aria-label={open ? 'Tutup menu' : 'Buka menu'} aria-controls="site-nav" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button>
       <nav id="site-nav" className={open?'is-open':''} onClick={()=>setOpen(false)} aria-label="Navigasi utama">
@@ -32,7 +32,7 @@ export function Navbar({ role, user, logout, unreadNotices = 0, chatUnread = 0 }
           <NavLink to="/notifikasi"><Bell size={16} />Notifikasi{alertCount > 0 && <span className="nav-badge" aria-label={alertCount + ' pemberitahuan'}>{alertCount}</span>}</NavLink>
         </>}
         {(role === 'user' || role === 'staff') && <NavLink to="/profil" className="nav-profile-mobile"><User size={16} />Profil</NavLink>}
-        {role === 'staff' && <NavLink to="/petugas">Layanan Petugas</NavLink>}
+        {role === 'staff' && <NavLink to="/petugas"><Briefcase size={15} />Layanan</NavLink>}
         {role === 'admin' && <NavLink to="/admin">Dasbor Admin</NavLink>}
       </nav>
       <div className="nav-actions">
