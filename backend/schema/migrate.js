@@ -20,6 +20,7 @@ const files = [
   '006_report_photo_moderation.sql',
   '007_m2_whatsapp_notifications.sql',
   '008_admin_governance.sql',
+  '008_direct_chats_per_item.sql',
   ...(withSeed ? ['002_seed.sql'] : []),
 ]
 

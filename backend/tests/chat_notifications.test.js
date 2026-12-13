@@ -156,14 +156,14 @@ test('Tracking terpusat: pemisahan status, custody, progress mandiri vs FindBack
   assert.equal(pubItem1.tracking.custody.code, 'with_staff')
   assert.equal(pubItem1.tracking.visibility.code, 'published')
 
-  // 2. Laporan kehilangan #2 ditemukan secara mandiri -> Verifikasi & Pengambilan harus 'skipped' (bukan 'done')
+  // 2. Laporan kehilangan #2 ditemukan secara mandiri -> progress adaptif 3 tahap (tanpa Verifikasi & Pengambilan)
   db.act(nia, 2, 'found-elsewhere')
   const lostSelf = db.snapshot(nia).items.find(i => i.id === 2)
   assert.equal(lostSelf.tracking.reportStatus.code, 'found')
   assert.equal(lostSelf.tracking.progress.mode, 'self_found')
-  assert.equal(lostSelf.tracking.progress.steps.find(s => s.id === 'verify').state, 'skipped')
-  assert.equal(lostSelf.tracking.progress.steps.find(s => s.id === 'pickup').state, 'skipped')
-  assert.equal(lostSelf.tracking.progress.steps.find(s => s.id === 'done').state, 'done')
+  assert.deepEqual(lostSelf.tracking.progress.steps.map(s => s.label), ['Dilaporkan', 'Pencarian', 'Ditemukan Mandiri'])
+  assert.equal(lostSelf.canComplain, false)
+  assert.equal(lostSelf.capabilities.canSubmitReturnComplaint, false)
 
   // 3. Klaim pada barang #1 -> status Dalam verifikasi, custody tetap Disimpan petugas
   db.act(nia, 1, 'claim', { evidence: 'Ada tiket parkir biru di dalamnya' })
@@ -180,6 +180,13 @@ test('Tracking terpusat: pemisahan status, custody, progress mandiri vs FindBack
   assert.equal(heldItem.tracking.progress.steps.find(s => s.id === 'verify').state, 'held')
   assert.equal(heldItem.claims[0].claimStatus.code, 'held')
 
+  // 4b. Pengaduan privat saat sengketa/tahanan tidak bocor ke riwayat publik pengunjung
+  db.act(nia, 1, 'complain', { category: 'lainnya', text: 'Mohon tinjau ulang pemeriksaan' })
+  const publicTimeline = db.snapshot(null).items.find(i => i.id === 1).tracking.timeline
+  assert.ok(!publicTimeline.some(e => /pengaduan/i.test(e.title)), 'Catatan pengaduan privat tidak boleh muncul di timeline publik')
+  const adminTimeline = db.snapshot(admin).items.find(i => i.id === 1).tracking.timeline
+  assert.ok(adminTimeline.some(e => /pengaduan/i.test(e.title)), 'Admin tetap melihat catatan pengaduan di timeline privat')
+
   // 5. Cabut tahanan, tolak klaim -> claim progress 'failed', barang kembali 'available'
   db.act(admin, 1, 'release-handover', { reason: 'Pemeriksaan selesai' })
   const c1 = db.snapshot(staff).items.find(i => i.id === 1).claims[0]
@@ -188,11 +195,4 @@ test('Tracking terpusat: pemisahan status, custody, progress mandiri vs FindBack
   assert.equal(rejectedView.tracking.reportStatus.code, 'available')
   assert.equal(rejectedView.claims[0].claimStatus.code, 'rejected')
   assert.equal(rejectedView.claims[0].claimSteps.find(s => s.id === 'decide').state, 'failed')
-
-  // 6. Pengaduan privat tidak bocor ke riwayat publik pengunjung
-  db.act(nia, 1, 'complain', { category: 'lainnya', text: 'Mohon tinjau ulang pemeriksaan' })
-  const publicTimeline = db.snapshot(null).items.find(i => i.id === 1).tracking.timeline
-  assert.ok(!publicTimeline.some(e => /pengaduan/i.test(e.title)), 'Catatan pengaduan privat tidak boleh muncul di timeline publik')
-  const adminTimeline = db.snapshot(admin).items.find(i => i.id === 1).tracking.timeline
-  assert.ok(adminTimeline.some(e => /pengaduan/i.test(e.title)), 'Admin tetap melihat catatan pengaduan di timeline privat')
 })

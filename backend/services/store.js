@@ -11,6 +11,7 @@ import { isKtmReport } from '../config/waTemplates.js'
 import { createMemoryWaOutbox } from './waOutbox.js'
 import { requirePhotoAdmin, checkPhotoRevision, photoBytes, photoDataUrl, validPhotoAreas, moderatePhoto, photoModeratedNotice } from './reportPhotos.js'
 import { MODERATION_CATEGORIES, COMPLAINT_CATEGORIES, resolveSettings, validateSettingUpdates, sanitizeAuditMetadata } from '../config/settings.js'
+import { hasEligibleReturnTransactionForComplaint } from './tracking.js'
 
 const limitedFields = ['loc', 'desc']
 
@@ -217,7 +218,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     }
     if(action==='complain'){
       allow(personal(u) && !u.restricted)
-      check(i.returned || i.claims.length > 0 || i.arbitration, 'Pengaduan ini untuk barang yang memiliki transaksi atau telah dikembalikan.')
+      check(hasEligibleReturnTransactionForComplaint(i), 'Pengaduan pengembalian hanya tersedia untuk barang temuan yang telah dikembalikan atau memiliki transaksi pengembalian yang sah.')
       check(!i.complaints.some(c=>c.actor===u.id && !c.result),'Pengaduan Anda sudah tercatat.')
       const category = COMPLAINT_CATEGORIES.some(cat => cat.id === b.category) ? b.category : 'salah_pengembalian'
       i.complaints.push({id:randomUUID(),actor:u.id,category,status:'OPEN',notes:[],text:field(b.text,'dasar pengaduan'),result:''})
