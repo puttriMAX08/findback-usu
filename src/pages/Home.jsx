@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowDown, ArrowRight, Search, SlidersHorizontal, SearchX, HandHeart, MapPin } from 'lucide-react'
 import ItemCard from '../components/ItemCard'
+import DateInput from '../components/DateInput'
 import { Artwork } from '../assets/Artwork'
 import { useCatalog } from '../hooks/useCatalog'
 
@@ -28,7 +29,7 @@ export default function Home({ items, role, catalog }) {
     <div className="tools"><div className="tabs" role="group" aria-label="Jenis laporan">{tabs.map(([v,label])=><button key={v} aria-pressed={type===v} onClick={()=>setType(v)}>{label}</button>)}</div>
       <div className="filters"><div className="search"><Search size={17}/><input aria-label="Cari barang atau lokasi" placeholder="Cari mis. charger, Lab, Pendopo..." value={q} onChange={e=>setQ(e.target.value)}/></div>
       <div className="select"><SlidersHorizontal size={15}/><select aria-label="Kategori" value={cat} onChange={e=>setCat(e.target.value)}><option value="">Semua kategori</option>{catalog.categories.map(c=><option key={c}>{c}</option>)}</select></div>
-      <input type="date" aria-label="Tanggal laporan" value={date} onChange={e=>setDate(e.target.value)}/></div></div>
+      <DateInput className="filter-date" ariaLabel="Tanggal laporan (dd/mm/yyyy)" value={date} onChange={setDate} clearable /></div></div>
     <div className="area-chips" role="group" aria-label="Area sekitar Fasilkom-TI"><span className="area-label"><MapPin size={14}/>Area Fasilkom-TI</span>{areas.map(([v, l]) => <button key={v} aria-pressed={area === v} onClick={() => setArea(v)}>{l}</button>)}</div>
     <div className="area-select"><MapPin size={15} aria-hidden="true"/><select aria-label="Area sekitar Fasilkom-TI" value={area} onChange={e=>setArea(e.target.value)}>
       {areas.map(([value,label])=><option key={value} value={value}>{value ? label : 'Semua area Fasilkom-TI'}</option>)}
