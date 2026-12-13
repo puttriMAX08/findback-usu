@@ -2071,3 +2071,161 @@ export function AdminSettingsSection({ catalog, settings = {}, updateSystemSetti
     </>
   )
 }
+
+/* ============================================================================
+   8. NOTIFIKASI ADMINISTRATIF (TERINTEGRASI DI DASHBOARD ADMIN)
+   ============================================================================ */
+
+function classifyAdminNotice(n) {
+  const ev = n.eventType || ''
+  const txt = (n.text || '').toLowerCase()
+  if (ev.includes('registration') || ev.includes('account') || txt.includes('pendaftaran') || txt.includes('akun') || txt.includes('pemulihan') || txt.includes('perubahan data')) {
+    return { cat: 'accounts', label: 'Akun & Verifikasi', target: 'users', tone: 'warning' }
+  }
+  if (ev.includes('dispute') || txt.includes('mediasi') || txt.includes('pesaing') || txt.includes('keberatan')) {
+    return { cat: 'mediation', label: 'Mediasi', target: 'mediation', tone: 'danger' }
+  }
+  if (txt.includes('pengaduan') || txt.includes('sengketa identitas')) {
+    return { cat: 'complaints', label: 'Pengaduan', target: 'complaints', tone: 'danger' }
+  }
+  return { cat: 'reports', label: 'Laporan & Operasional', target: 'reports', tone: 'info' }
+}
+
+export function AdminNotificationsSection({
+  notices = [],
+  unreadNotices = 0,
+  markNotificationsRead,
+  onNavigate,
+  onFeedback,
+}) {
+  const [filter, setFilter] = useState('all')
+  const [busy, setBusy] = useState(false)
+
+  const filtered = notices.filter(n => {
+    if (filter === 'unread') return !n.read
+    if (filter === 'all') return true
+    return classifyAdminNotice(n).cat === filter
+  })
+
+  async function markAll() {
+    if (!markNotificationsRead || busy || unreadNotices === 0) return
+    setBusy(true)
+    try {
+      const ok = await markNotificationsRead()
+      if (ok && onFeedback) onFeedback('Semua notifikasi administratif telah ditandai dibaca.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function markOne(n) {
+    if (!markNotificationsRead || n.read) return
+    await markNotificationsRead(n.noticeId ?? undefined)
+  }
+
+  async function openNotice(n, target) {
+    if (!n.read && markNotificationsRead) {
+      await markNotificationsRead(n.noticeId ?? undefined)
+    }
+    if (onNavigate) onNavigate(target)
+  }
+
+  return (
+    <>
+      <PageHeader
+        title="Notifikasi Administratif"
+        subtitle="Pantau pendaftaran baru, eskalasi mediasi, pengaduan, dan aktivitas operasional langsung dari Dashboard Admin."
+        actions={
+          <button
+            type="button"
+            className="adm-btn is-secondary"
+            disabled={busy || unreadNotices === 0}
+            onClick={markAll}
+          >
+            <CheckCircle2 size={14} /> {busy ? 'Menandai…' : `Tandai semua dibaca${unreadNotices > 0 ? ` (${unreadNotices})` : ''}`}
+          </button>
+        }
+      />
+
+      <div className="adm-tabs" role="tablist" style={{ marginBottom: 14 }}>
+        {[
+          { id: 'all', label: `Semua (${notices.length})` },
+          { id: 'unread', label: `Belum dibaca (${unreadNotices})` },
+          { id: 'accounts', label: 'Akun & Verifikasi' },
+          { id: 'mediation', label: 'Mediasi' },
+          { id: 'complaints', label: 'Pengaduan' },
+          { id: 'reports', label: 'Laporan' },
+        ].map(t => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={filter === t.id}
+            className={`adm-tab${filter === t.id ? ' is-active' : ''}`}
+            onClick={() => setFilter(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <section className="adm-panel">
+        <div className="adm-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {filtered.length === 0 ? (
+            <EmptyState
+              title="Tidak ada notifikasi"
+              description={filter === 'unread' ? 'Semua notifikasi administratif sudah dibaca.' : 'Belum ada notifikasi pada kategori ini.'}
+            />
+          ) : (
+            filtered.map((n, idx) => {
+              const info = classifyAdminNotice(n)
+              return (
+                <article
+                  key={n.noticeId || `${n.time}-${idx}`}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                    flexWrap: 'wrap',
+                    padding: '12px 14px',
+                    borderRadius: 10,
+                    border: `1px solid ${n.read ? 'var(--adm-border)' : 'var(--adm-accent)'}`,
+                    background: n.read ? 'transparent' : 'rgba(16, 185, 129, 0.06)',
+                  }}
+                >
+                  <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+                      <StatusBadge tone={info.tone}>{info.label}</StatusBadge>
+                      {!n.read && <StatusBadge tone="success">Baru</StatusBadge>}
+                      <small style={{ color: 'var(--adm-muted)' }}>{n.time}</small>
+                    </div>
+                    <p style={{ margin: 0, fontWeight: n.read ? 400 : 600, fontSize: '0.9rem' }}>{n.text}</p>
+                  </div>
+                  <div className="adm-row" style={{ gap: 8 }}>
+                    {!n.read && (
+                      <button
+                        type="button"
+                        className="adm-btn is-secondary"
+                        onClick={() => markOne(n)}
+                      >
+                        <CheckCircle2 size={13} /> Tandai dibaca
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="adm-btn is-primary"
+                      onClick={() => openNotice(n, info.target)}
+                    >
+                      Tinjau
+                    </button>
+                  </div>
+                </article>
+              )
+            })
+          )}
+        </div>
+      </section>
+    </>
+  )
+}

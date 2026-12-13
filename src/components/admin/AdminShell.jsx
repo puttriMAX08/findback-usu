@@ -11,6 +11,7 @@ const NAV_GROUPS = [
     label: 'Utama',
     items: [
       { id: 'overview', label: 'Ringkasan', icon: LayoutDashboard },
+      { id: 'notifications', label: 'Notifikasi', icon: Bell, badgeKey: 'notifications' },
     ],
   },
   {
@@ -157,10 +158,15 @@ export default function AdminShell({
           </div>
 
           <div className="adm-topbar-right">
-            <Link to="/notifikasi" className="adm-icon-btn" aria-label="Notifikasi administratif">
+            <button
+              type="button"
+              className={`adm-icon-btn${activeSection === 'notifications' ? ' is-active' : ''}`}
+              aria-label="Notifikasi administratif"
+              onClick={() => choose('notifications')}
+            >
               <Bell size={16} />
               {unreadNotices > 0 && <span className="adm-dot-badge">{unreadNotices}</span>}
-            </Link>
+            </button>
             <button
               type="button"
               className="adm-icon-btn"

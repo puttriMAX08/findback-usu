@@ -11,6 +11,7 @@ import {
   AdminServicesSection,
   AdminAuditSection,
   AdminSettingsSection,
+  AdminNotificationsSection,
 } from './admin/AdminSections'
 
 export function Staff(props) {
@@ -19,13 +20,14 @@ export function Staff(props) {
 
 export function Admin({
   role, user, items = [], catalog, registrations = [], identityDisputes = [], adminData,
-  unreadNotices = 0, error, setError, logout,
+  notices = [], unreadNotices = 0, markNotificationsRead, initialSection = 'overview',
+  error, setError, logout,
   reviewRegistration, adminAccountAction, assignStaffService,
   reviewDataChangeRequest, reviewRecoveryRequest,
   createFacultyService, updateFacultyService, toggleFacultyService, deleteFacultyService,
   revokeChatAccess, updateSystemSettings, resolveIdentityDispute, savePhotoModeration, act,
 }) {
-  const [section, setSection] = useState('overview')
+  const [section, setSection] = useState(initialSection)
   const [usersTabHint, setUsersTabHint] = useState('pending')
   const [feedback, setFeedback] = useState('')
 
@@ -51,6 +53,7 @@ export function Admin({
         activeSection={section}
         onSelectSection={next => navigateSection(next)}
         badges={{
+          notifications: unreadNotices,
           mediation: mediationCount,
           complaints: openComplaintsCount + openDisputesCount,
           pendingAccounts: pendingAccountsCount,
@@ -70,6 +73,16 @@ export function Admin({
             identityDisputes={identityDisputes}
             adminData={adminData}
             onNavigate={navigateSection}
+          />
+        )}
+
+        {section === 'notifications' && (
+          <AdminNotificationsSection
+            notices={notices}
+            unreadNotices={unreadNotices}
+            markNotificationsRead={markNotificationsRead}
+            onNavigate={navigateSection}
+            onFeedback={setFeedback}
           />
         )}
 

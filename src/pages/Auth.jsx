@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowRight, CheckCircle2, Eye, EyeOff } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Clock, Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import { Artwork } from '../assets/Artwork'
 import PhotoInput from '../components/PhotoInput'
 
@@ -13,8 +13,9 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
   const [busy, setBusy] = useState(false)
   const [userType, setUserType] = useState('mahasiswa')
   const [proofAttachment, setProofAttachment] = useState()
-  const [step, setStep] = useState('form') // login: 'form'|'forgot'|'reset'|'dispute'|'done'
+  const [step, setStep] = useState('form') // login: 'form'|'forgot'|'reset'|'dispute'|'done' ; register: 'form'|'registered'
   const [statusMessage, setStatusMessage] = useState('')
+  const [registeredInfo, setRegisteredInfo] = useState(null)
   const [localError, setLocalError] = useState('')
 
   const userTypes = catalog?.userTypes || [
@@ -61,6 +62,15 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
       const result = await login(register ? 'register' : 'login', fields)
       if (!result) return
       const u = result.user || result
+      if (register) {
+        setRegisteredInfo({
+          name: fields.name || u?.name || '',
+          hasSession: Boolean(u?.role),
+          message: result.message || 'Pendaftaran berhasil dikirim dan sedang menunggu verifikasi Admin FASILKOM-TI.',
+        })
+        setStep('registered')
+        return
+      }
       if (u?.status && u.status !== 'ACTIVE') {
         navigate('/profil')
         return
@@ -141,15 +151,20 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
           </div>
           {register && (
             <ol className="access-steps" aria-label="Tahap pendaftaran">
-              {registerSteps.map((s, idx) => (
-                <li key={s.num} className={`access-step is-${idx === 0 ? 'active' : 'upcoming'}`}>
-                  <span className="step-dot">{s.num}</span>
-                  <div>
-                    <strong>{s.title}</strong>
-                    <small>{s.desc}</small>
-                  </div>
-                </li>
-              ))}
+              {registerSteps.map((s, idx) => {
+                const stateClass = step === 'registered'
+                  ? (idx === 0 ? 'done' : 'active')
+                  : (idx === 0 ? 'active' : 'upcoming')
+                return (
+                  <li key={s.num} className={`access-step is-${stateClass}`}>
+                    <span className="step-dot">{s.num}</span>
+                    <div>
+                      <strong>{s.title}</strong>
+                      <small>{s.desc}</small>
+                    </div>
+                  </li>
+                )
+              })}
             </ol>
           )}
           <div className="access-illustration">
@@ -203,9 +218,66 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
         <div className="access-form">
           <h1><CheckCircle2 size={24} /> Permintaan tercatat</h1>
           <p>{statusMessage}</p>
-          <div className="row">
+          <div className="access-actions">
             <button type="button" className="btn primary-access" onClick={() => setStep('form')}>Kembali ke Masuk <ArrowRight size={17} /></button>
             <button type="button" className="btn alt" onClick={() => setStep('reset')}>Masukkan kode reset</button>
+          </div>
+        </div>
+      ) : register && step === 'registered' ? (
+        <div className="access-form access-registered">
+          <div className="reg-success-head">
+            <span className="reg-success-icon" aria-hidden="true">
+              <CheckCircle2 size={28} />
+            </span>
+            <div>
+              <span className="reg-status-pill"><Clock size={13} /> Menunggu verifikasi Admin</span>
+              <h1>Pendaftaran berhasil dikirim</h1>
+            </div>
+          </div>
+
+          <p className="reg-lead">
+            {registeredInfo?.name ? <>Halo <strong>{registeredInfo.name}</strong>, </> : null}
+            {registeredInfo?.message || 'Data pendaftaran Anda telah masuk ke antrean pemeriksaan Admin FASILKOM-TI. Silakan tunggu hingga identitas Anda diverifikasi dan akun diaktifkan.'}
+          </p>
+
+          <ol className="reg-progress-list" aria-label="Tahapan aktivasi akun">
+            <li className="reg-progress-item is-done">
+              <span className="reg-progress-dot"><CheckCircle2 size={15} /></span>
+              <div>
+                <strong>Pendaftaran berhasil</strong>
+                <small>Data identitas institusional &amp; kontak Anda telah tercatat.</small>
+              </div>
+            </li>
+            <li className="reg-progress-item is-current">
+              <span className="reg-progress-dot"><Clock size={15} /></span>
+              <div>
+                <strong>Pemeriksaan identitas oleh Admin</strong>
+                <small>Admin FASILKOM-TI sedang meninjau kelengkapan dan keabsahan data Anda.</small>
+              </div>
+            </li>
+            <li className="reg-progress-item is-upcoming">
+              <span className="reg-progress-dot"><ShieldCheck size={15} /></span>
+              <div>
+                <strong>Aktivasi akun penuh</strong>
+                <small>Setelah disetujui, Anda dapat membuat laporan, mengajukan klaim, dan menggunakan chat.</small>
+              </div>
+            </li>
+          </ol>
+
+          <div className="reg-info-box">
+            <strong>Informasi akses sementara</strong>
+            <p>
+              Selama menunggu persetujuan Admin, Anda tetap dapat masuk untuk memantau status pendaftaran dan melihat daftar barang publik, namun belum dapat melakukan transaksi pelaporan atau klaim.
+            </p>
+          </div>
+
+          <div className="access-actions">
+            {registeredInfo?.hasSession ? (
+              <Link className="btn primary-access" to="/profil">Lihat status pendaftaran <ArrowRight size={17} /></Link>
+            ) : (
+              <Link className="btn primary-access" to="/masuk">Masuk untuk pantau status <ArrowRight size={17} /></Link>
+            )}
+            <Link className="btn alt" to="/">Kembali ke Beranda</Link>
           </div>
         </div>
       ) : (
@@ -262,14 +334,18 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
             <label>Email, nomor identitas, atau nomor telepon<input name="login" autoComplete="username" autoCapitalize="none" required /></label>
           )}
 
-          <label htmlFor="password">Kata sandi</label>
-          <div className="password-field">
-            <input id="password" name="password" type={visible ? 'text' : 'password'} minLength={register ? 8 : undefined} autoComplete={register ? 'new-password' : 'current-password'} required />
-            <button type="button" aria-label={visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button>
-          </div>
-          {register && (
+          {register ? (
             <>
-              <label>Konfirmasi kata sandi<input name="passwordConfirm" type={visible ? 'text' : 'password'} minLength={8} autoComplete="new-password" required /></label>
+              <div className="field-pair">
+                <div>
+                  <label htmlFor="password">Kata sandi</label>
+                  <div className="password-field">
+                    <input id="password" name="password" type={visible ? 'text' : 'password'} minLength={8} autoComplete="new-password" required />
+                    <button type="button" aria-label={visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button>
+                  </div>
+                </div>
+                <label>Konfirmasi kata sandi<input name="passwordConfirm" type={visible ? 'text' : 'password'} minLength={8} autoComplete="new-password" required /></label>
+              </div>
               <small>Gunakan minimal 8 karakter.</small>
               <PhotoInput label="Bukti identitas kampus (opsional, privat — hanya untuk pemeriksaan Admin)" preview={proofAttachment} onChange={setProofAttachment} />
               <fieldset className="consent-group">
@@ -277,6 +353,14 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
                 <label className="consent-check"><input type="checkbox" name="privacyConsent" required /> Saya menyetujui kebijakan privasi dan pemrosesan data identitas untuk verifikasi akun FindBack.</label>
                 <label className="consent-check"><input type="checkbox" name="termsConsent" required /> Saya menyetujui ketentuan penggunaan dan menyatakan seluruh data yang diisi benar.</label>
               </fieldset>
+            </>
+          ) : (
+            <>
+              <label htmlFor="password">Kata sandi</label>
+              <div className="password-field">
+                <input id="password" name="password" type={visible ? 'text' : 'password'} autoComplete="current-password" required />
+                <button type="button" aria-label={visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button>
+              </div>
             </>
           )}
 

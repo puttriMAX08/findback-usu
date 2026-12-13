@@ -103,7 +103,7 @@ export function createPrivateControllers(store) {
       res.json(await store.updateNotificationPreferences(req.actor, req.body || {}))
     },
     async markNotificationsRead(req, res) {
-      await store.markNotificationsRead(req.actor)
+      await store.markNotificationsRead(req.actor, req.body || {})
       res.sendStatus(204)
     },
     async create(req, res) {

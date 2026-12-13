@@ -69,7 +69,10 @@ export function useBackend() {
     return res
   })
   const updateNotificationPreferences = preferences => mutate(() => request('/profile/notification-preferences', { method: 'POST', body: { preferences } }))
-  const markNotificationsRead = () => mutate(() => request('/notifications/read', { method: 'POST' }))
+  const markNotificationsRead = notificationId => mutate(() => request('/notifications/read', {
+    method: 'POST',
+    body: (typeof notificationId === 'number' || typeof notificationId === 'string') ? { notificationId } : {},
+  }))
   const logout = () => mutate(async () => {
     await request('/session', { method: 'DELETE' })
     setSession(null)

@@ -314,6 +314,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     })
 
     const notices = noticesRes.rows.map(row => ({
+      noticeId: row.id,
       id: row.recipient_id,
       item: row.report_id,
       eventType: row.event_type || 'general',
@@ -2277,8 +2278,13 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     return { ok: true }
   }
 
-  async function markNotificationsRead(u) {
-    allow(isAccountActive(u))
+  async function markNotificationsRead(u, b = {}) {
+    allow(Boolean(u))
+    const nid = b?.notificationId != null ? Number(b.notificationId) : null
+    if (nid && Number.isInteger(nid)) {
+      await pool.query('UPDATE notifications SET read_at = now() WHERE id = $1 AND recipient_id = $2 AND read_at IS NULL', [nid, u.id])
+      return
+    }
     await pool.query('UPDATE notifications SET read_at = now() WHERE recipient_id = $1 AND read_at IS NULL', [u.id])
   }
 

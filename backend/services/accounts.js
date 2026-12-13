@@ -696,10 +696,11 @@ export function createAccountsService(state) {
     return { ok: true }
   }
 
-  function markNotificationsRead(u) {
+  function markNotificationsRead(u, b = {}) {
     allow(Boolean(u))
+    const nid = b?.notificationId ?? null
     for (const n of state.notices) {
-      if (n.id === u.id) n.read = true
+      if (n.id === u.id && (nid == null || n.noticeId === nid)) n.read = true
     }
   }
 
