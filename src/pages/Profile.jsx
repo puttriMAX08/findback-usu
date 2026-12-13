@@ -189,38 +189,256 @@ export function Profile({ role, items, user, catalog, notificationPrefs = [], ac
   </Need>
 }
 
-export function Notifications({ role, items, notices = [], unreadNotices = 0, matches = [], markNotificationsRead }) {
+function classifyNotice(notice) {
+  const ev = notice.eventType || 'general'
+  if (ev === 'chat_message') return 'message'
+  if (ev === 'match_found') return 'match'
+  if (['account_approved', 'account_rejected', 'account_security', 'registration_queue', 'auth_otp'].includes(ev) || !notice.item) {
+    return 'system'
+  }
+  return 'transaction'
+}
+
+export function Notifications({ role, items = [], notices = [], unreadNotices = 0, matches = [], markNotificationsRead }) {
+  const [filter, setFilter] = useState('all') // all | unread | transaction | message | match | system
   const reports = new Map(items.map(i => [i.id, i]))
-  const chronological = [...notices].reverse()
-  return <Need role={role} roles={['user', 'staff', 'admin']}>
-    <header className="workspace-head">
-      <div>
-        <h1>Notifikasi</h1>
-        <p className="meta">{unreadNotices} belum dibaca · Mencakup kabar laporan dan peristiwa akun.</p>
-      </div>
-      {unreadNotices > 0 && <button className="btn alt sm" onClick={markNotificationsRead}>Tandai semua dibaca</button>}
-    </header>
-    <div className="two">
-      <section className="box"><h2>Kabar akun &amp; laporan</h2>{chronological.length ? <ul className="log">{chronological.map((n, k) => {
-        const item = n.item ? reports.get(n.item) : null
-        const targetPath = n.internalPath || (item ? `/barang/${item.id}` : '/notifikasi')
-        return <li key={k} className="notice-entry">
-          {item ? <Thumb item={item}/> : <span className="tag">Akun</span>}
+
+  // Live tasks that truly require user action (separate from read/unread notice status)
+  const actionTasks = []
+  for (const item of items) {
+    if (item.receive) {
+      actionTasks.push({
+        key: `receive-${item.id}`,
+        item,
+        title: item.name,
+        desc: 'Barang temuan menunggu konfirmasi penerimaan titipan oleh petugas.',
+        cta: 'Terima titipan',
+        to: '/petugas',
+      })
+    }
+    for (const c of item.claims || []) {
+      if (!item.returned && item.reviewer && c.state === 'Menunggu') {
+        actionTasks.push({
+          key: `review-${item.id}-${c.id}`,
+          item,
+          title: item.name,
+          desc: item.arbitration
+            ? 'Persaingan klaim atau keberatan membutuhkan pemeriksaan bukti.'
+            : 'Klaim kepemilikan baru menunggu pemeriksaan dan keputusan Anda.',
+          cta: 'Tinjau klaim',
+          to: `/klaim/${item.id}/chat?klaim=${c.id}`,
+        })
+      } else if (!item.returned && !item.handoverHeld && c.state === 'Disetujui' && (c.mine || item.holds)) {
+        actionTasks.push({
+          key: `handover-${item.id}-${c.id}`,
+          item,
+          title: item.name,
+          desc: 'Klaim telah disetujui dan siap melanjutkan proses serah terima barang.',
+          cta: 'Lanjut serah terima',
+          to: `/serah-terima/${item.id}`,
+        })
+      }
+    }
+  }
+
+  // Filter notices
+  const filteredNotices = notices.filter(n => {
+    if (filter === 'unread' && n.read) return false
+    if (filter === 'transaction' && classifyNotice(n) !== 'transaction') return false
+    if (filter === 'message' && classifyNotice(n) !== 'message') return false
+    if (filter === 'match' && classifyNotice(n) !== 'match') return false
+    if (filter === 'system' && classifyNotice(n) !== 'system') return false
+    return true
+  })
+
+  // Group notices by report item (or 'system' for account/system notices)
+  const groupMap = new Map()
+  for (const n of filteredNotices) {
+    const key = n.item ? `item:${n.item}` : 'system'
+    if (!groupMap.has(key)) {
+      groupMap.set(key, {
+        key,
+        item: n.item ? reports.get(n.item) || null : null,
+        entries: [],
+        unreadCount: 0,
+      })
+    }
+    const g = groupMap.get(key)
+    g.entries.push(n)
+    if (!n.read) g.unreadCount += 1
+  }
+  const groups = [...groupMap.values()]
+
+  // Only show matches where found item is still available/not archived
+  const availableMatches = matches.filter(({ found }) => {
+    const foundItem = reports.get(found)
+    return foundItem && !foundItem.inArchive && !foundItem.returned && !foundItem.cancelled
+  })
+
+  const showActions = (filter === 'all' || filter === 'transaction') && actionTasks.length > 0
+  const showMatches = (filter === 'all' || filter === 'match') && availableMatches.length > 0
+
+  return (
+    <Need role={role} roles={['user', 'staff', 'admin']}>
+      <div className="ntf-shell">
+        <header className="ntf-head">
           <div>
-            <Link to={targetPath}>{item ? `${item.name} — ` : ''}{n.text}</Link>
-            {!n.read && <span className="nav-badge chat-badge" style={{ marginLeft: 6 }}>Baru</span>}
-            <small className="meta">{n.time}</small>
+            <h1>Notifikasi</h1>
+            <p>
+              {unreadNotices > 0
+                ? `${unreadNotices} pemberitahuan belum dibaca`
+                : 'Semua pemberitahuan telah dibaca'}
+            </p>
           </div>
-        </li>
-      })}</ul> : <p>Belum ada pemberitahuan baru.</p>}</section>
-    <section className="box"><h2>Barang yang mungkin cocok</h2>{matches.length ? matches.map(({ lost, found, score, reasons }) => {
-      const foundItem = reports.get(found)
-      return <article key={lost + '-' + found} className="record-link">
-        <Thumb item={foundItem}/>
-        <div><Link to={'/barang/' + found}><b>{foundItem?.name}</b></Link><br/>
-          <small>Terkait {reports.get(lost)?.name}. Kecocokan pada {reasons.join(', ')}.</small></div>
-        <span className="tag">{score}% cocok</span>
-      </article>
-    }) : <p>Belum ada temuan yang cocok dengan laporanmu.</p>}</section>
-  </div></Need>
+          {unreadNotices > 0 && (
+            <button type="button" className="msg-action-btn" onClick={markNotificationsRead}>
+              Tandai semua dibaca
+            </button>
+          )}
+        </header>
+
+        <div className="ntf-filter-bar" role="group" aria-label="Filter notifikasi">
+          {[
+            ['all', 'Semua'],
+            ['unread', `Belum dibaca${unreadNotices > 0 ? ` (${unreadNotices})` : ''}`],
+            ['transaction', 'Transaksi'],
+            ['message', 'Pesan'],
+            ['match', 'Kecocokan'],
+            ['system', 'Akun & Sistem'],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`msg-filter-btn${filter === id ? ' is-active' : ''}`}
+              onClick={() => setFilter(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {showActions && (
+          <section className="ntf-card" aria-label="Membutuhkan tindakan">
+            <div className="ntf-section-label is-action">
+              <span>Membutuhkan Tindakan</span>
+              <span>{actionTasks.length} tugas aktif</span>
+            </div>
+            {actionTasks.map(task => (
+              <article key={task.key} className="ntf-row">
+                <Thumb item={task.item} />
+                <div className="ntf-row-body">
+                  <div className="ntf-row-top">
+                    <span className="ntf-row-title">{task.title}</span>
+                    <span className="msg-kind-tag is-claim">Perlu tindakan</span>
+                  </div>
+                  <p className="ntf-row-desc">{task.desc}</p>
+                </div>
+                <Link className="msg-action-btn is-primary ntf-cta" to={task.to}>
+                  {task.cta} <ArrowUpRight size={14} />
+                </Link>
+              </article>
+            ))}
+          </section>
+        )}
+
+        <section className="ntf-card" aria-label="Aktivitas terbaru">
+          <div className="ntf-section-label">
+            <span>Aktivitas Terbaru</span>
+            <span>{filteredNotices.length} pemberitahuan</span>
+          </div>
+          {groups.length > 0 ? groups.map(group => {
+            const latest = group.entries[0]
+            const primaryPath = latest.internalPath || (group.item ? `/barang/${group.item.id}` : '/notifikasi')
+            const ctaLabel = latest.eventType === 'chat_message'
+              ? 'Buka chat'
+              : latest.internalPath?.startsWith('/klaim/')
+                ? 'Lihat klaim'
+                : latest.internalPath?.startsWith('/serah-terima/')
+                  ? 'Serah terima'
+                  : group.item
+                    ? 'Lihat detail'
+                    : 'Buka'
+
+            return (
+              <article key={group.key} className={`ntf-row${group.unreadCount > 0 ? ' is-unread' : ''}`}>
+                {group.item ? (
+                  <Thumb item={group.item} />
+                ) : (
+                  <span className="msg-thumb" aria-hidden="true"><ShieldCheck size={18} /></span>
+                )}
+                <div className="ntf-row-body">
+                  <div className="ntf-row-top">
+                    <span className="ntf-row-title">
+                      {group.item ? group.item.name : 'Akun & Sistem'}
+                    </span>
+                    {group.unreadCount > 0 && (
+                      <span className="msg-thread-badge">{group.unreadCount} baru</span>
+                    )}
+                  </div>
+                  <p className="ntf-row-desc">{latest.text}</p>
+                  <span className="ntf-row-time">{latest.time}</span>
+
+                  {group.entries.length > 1 && (
+                    <ul className="ntf-sublist">
+                      {group.entries.slice(1, 5).map((entry, idx) => {
+                        const subPath = entry.internalPath || (group.item ? `/barang/${group.item.id}` : '/notifikasi')
+                        return (
+                          <li key={idx} className="ntf-subitem">
+                            <Link to={subPath}>{entry.text}</Link>
+                            <span className="ntf-row-time">{entry.time}</span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </div>
+                <Link className="msg-action-btn ntf-cta" to={primaryPath}>
+                  {ctaLabel} <ArrowUpRight size={13} />
+                </Link>
+              </article>
+            )
+          }) : (
+            <div className="msg-empty">
+              <h3>{filter === 'unread' ? 'Semua notifikasi telah dibaca' : 'Belum ada pemberitahuan'}</h3>
+              <p>
+                {filter === 'unread'
+                  ? 'Tidak ada pemberitahuan yang belum dibaca saat ini.'
+                  : 'Aktivitas laporan, klaim, pesan baru, dan pembaruan akun akan tampil di sini.'}
+              </p>
+            </div>
+          )}
+        </section>
+
+        {showMatches && (
+          <section className="ntf-card" aria-label="Barang berpotensi cocok">
+            <div className="ntf-section-label">
+              <span>Barang Berpotensi Cocok</span>
+              <span>{availableMatches.length} rekomendasi</span>
+            </div>
+            {availableMatches.map(({ lost, found, score, reasons }) => {
+              const foundItem = reports.get(found)
+              const lostItem = reports.get(lost)
+              return (
+                <article key={`${lost}-${found}`} className="ntf-row">
+                  <Thumb item={foundItem} />
+                  <div className="ntf-row-body">
+                    <div className="ntf-row-top">
+                      <span className="ntf-row-title">{foundItem?.name}</span>
+                      <span className="msg-kind-tag is-claim">Kemiripan {score}%</span>
+                    </div>
+                    <p className="ntf-row-desc">
+                      Berpotensi cocok dengan laporan kehilangan <strong>{lostItem?.name}</strong> (kemiripan pada {reasons.join(', ')}).
+                    </p>
+                  </div>
+                  <Link className="msg-action-btn ntf-cta" to={`/barang/${found}`}>
+                    Lihat barang <ArrowUpRight size={13} />
+                  </Link>
+                </article>
+              )
+            })}
+          </section>
+        )}
+      </div>
+    </Need>
+  )
 }

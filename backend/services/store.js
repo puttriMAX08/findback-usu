@@ -71,12 +71,12 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     if (t.includes('jam') || t.includes('hari') || t.includes('arsip')) return { eventType: 'sla_reminder', params: item => [item.name, text] }
     return null
   }
-  const notify = (id,item,text,matchKeyVal) => {
+  const notify = (id,item,text,matchKeyVal,customPath) => {
     if (!id) return
     const recipients = id === 'admin' ? activeAdminIds() : [id]
     const inferred = inferEvent(text, matchKeyVal)
     const eventType = inferred?.eventType || 'general'
-    const internalPath = item ? `/barang/${item.id}` : '/notifikasi'
+    const internalPath = customPath || (item ? `/barang/${item.id}` : '/notifikasi')
     for (const recipientId of recipients) {
       const pref = outbox.getPreference(recipientId, eventType)
       if (pref.inAppEnabled) {
@@ -91,6 +91,40 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
           params: inferred.params(item),
           internalPath,
         })
+      }
+    }
+  }
+  const upsertChatNotice = (recipientId, item, senderName, internalPath) => {
+    if (!recipientId || !item) return
+    const pref = outbox.getPreference(recipientId, 'chat_message')
+    if (!pref.inAppEnabled) return
+    const existingIdx = notices.findIndex(n => n.id === recipientId && n.eventType === 'chat_message' && n.internalPath === internalPath && !n.read)
+    if (existingIdx >= 0) {
+      const existing = notices[existingIdx]
+      const nextCount = (existing.count || 1) + 1
+      existing.count = nextCount
+      existing.text = `${senderName} mengirimkan ${nextCount} pesan baru terkait ${item.name}.`
+      existing.time = timestamp()
+      notices.splice(existingIdx, 1)
+      notices.unshift(existing)
+    } else {
+      notices.unshift({
+        id: recipientId,
+        item: item.id,
+        eventType: 'chat_message',
+        internalPath,
+        text: `${senderName} mengirimkan 1 pesan baru terkait ${item.name}.`,
+        count: 1,
+        time: timestamp(),
+        read: false,
+      })
+    }
+  }
+  const markChatNoticesRead = (recipientId, internalPath) => {
+    if (!recipientId || !internalPath) return
+    for (const n of notices) {
+      if (n.id === recipientId && n.eventType === 'chat_message' && !n.read && (n.internalPath === internalPath || n.internalPath?.startsWith(internalPath))) {
+        n.read = true
       }
     }
   }
@@ -281,6 +315,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       allow(canReadClaimChat(u,i,c,state.chatAccessGrants))
       c.lastRead=c.lastRead || {}
       c.lastRead[u.id]=c.messages.length
+      markChatNoticesRead(u.id, `/chat?klaim=${c.id}&barang=${i.id}`)
       return
     }
     check(!i.returned && i.type==='temuan','Transaksi barang sudah ditutup atau jenis laporan tidak sesuai.')
@@ -298,7 +333,18 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       check((i.depositAttempts || 0)<5,'Kode terkunci. Penemu dapat membatalkan dan membuat penitipan baru.')
       i.depositAttempts=(i.depositAttempts || 0)+1
       check(b.code===i.deposit,'Kode penitipan tidak sesuai.')
-      i.target=null;i.deposit=null;i.custodian=u.id;i.storage=services[u.id]?.location;record(i,'Titipan diterima oleh '+u.name);notify(i.author,i,'Petugas telah menerima titipan.');return
+      const prevCustodian = i.custodian
+      i.target=null;i.deposit=null;i.custodian=u.id;i.storage=services[u.id]?.location;record(i,'Titipan diterima oleh '+u.name);notify(i.author,i,'Petugas telah menerima titipan.')
+      for (const chat of directChats) {
+        if (chat.itemId === i.id) {
+          for (const pid of chat.participants) {
+            if (pid !== u.id && pid !== i.author && pid !== prevCustodian) {
+              notify(pid, i, `Barang telah dititipkan ke ${u.name}. Komunikasi selanjutnya diarahkan ke petugas.`)
+            }
+          }
+        }
+      }
+      return
     }
     check(!i.target,'Tunggu konfirmasi penerimaan titipan.')
     if(action==='claim'){
@@ -309,10 +355,11 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       const evidence=field(b.evidence,'bukti kepemilikan')
       const attachment=image(b.attachment)
       const previous=i.claims.find(c=>c.state==='Disetujui')
-      if(previous){previous.version++;previous.state='Menunggu';previous.waitSince=Date.now();previous.reminder=0;notify(previous.actor,i,'Klaim ditinjau kembali karena ada bukti pesaing.')}
-      i.claims.push({id:randomUUID(),waitSince:Date.now(),version:0,attachment,actor:u.id,state:'Menunggu',evidence,reason:'',messages:[]})
-      if(i.claims.length>1){i.arbitration=true;notify('admin',i,'Bandingkan bukti klaim yang bersaing.')}
-      record(i,i.arbitration?'Klaim masuk untuk mediasi':'Klaim diajukan');notify(i.custodian,i,'Klaim baru diterima.');return
+      if(previous){previous.version++;previous.state='Menunggu';previous.waitSince=Date.now();previous.reminder=0;notify(previous.actor,i,'Klaim ditinjau kembali karena ada bukti pesaing.',null,`/klaim/${i.id}/chat?klaim=${previous.id}`)}
+      const newClaimId = randomUUID()
+      i.claims.push({id:newClaimId,waitSince:Date.now(),version:0,attachment,actor:u.id,state:'Menunggu',evidence,reason:'',messages:[]})
+      if(i.claims.length>1){i.arbitration=true;notify('admin',i,'Bandingkan bukti klaim yang bersaing.',null,'/admin')}
+      record(i,i.arbitration?'Klaim masuk untuk mediasi':'Klaim diajukan');notify(i.custodian,i,'Klaim baru diterima.',null,`/klaim/${i.id}/chat?klaim=${newClaimId}`);return
     }
     const c=i.claims.find(c=>c.id===b.claim)
     check(c,'Klaim tidak ditemukan.',404)
@@ -331,11 +378,13 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       c.messages.push({id:randomUUID(),actor:u.id,sender:u.id,requestId,by:mine?'Pengaju':'Penyimpan',text,time:timestamp(),image:attachment})
       c.lastRead=c.lastRead || {}
       c.lastRead[u.id]=c.messages.length
+      const claimChatPath = `/chat?klaim=${c.id}&barang=${i.id}`
       for (const recipientId of new Set([c.actor, i.custodian])) {
         if (recipientId === u.id) continue
+        upsertChatNotice(recipientId, i, u.name, claimChatPath)
         const acc = accounts.get(recipientId)
         if (acc?.whatsapp) {
-          outbox.enqueue({ recipientId, whatsapp: acc.whatsapp, eventType: 'chat_message', params: [`klaim ${i.name}`], internalPath: `/klaim/${i.id}/chat?klaim=${c.id}` })
+          outbox.enqueue({ recipientId, whatsapp: acc.whatsapp, eventType: 'chat_message', params: [`klaim ${i.name}`], internalPath: claimChatPath })
         }
       }
       return
@@ -386,13 +435,13 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
         c.messages.push({actor:u.id,by:'Penyimpan',text:c.state+' — '+reason,time:timestamp()})
         c.lastRead={...(c.lastRead || {}),[u.id]:c.messages.length}
       }
-      record(i,'Keputusan klaim dicatat');notify(c.actor,i,'Klaim '+c.state.toLowerCase()+'. Lihat alasan pada detail.');return
+      record(i,'Keputusan klaim dicatat');notify(c.actor,i,'Klaim '+c.state.toLowerCase()+'. Lihat alasan pada detail.',null,`/klaim/${i.id}/chat?klaim=${c.id}`);return
     }
     check(c.state==='Disetujui','Hanya klaim yang disetujui dapat masuk ke serah terima.')
     check(!i.handoverHeld,'Proses serah terima sedang ditahan oleh admin.')
     if(action==='accept'){
       allow(mine);check(!c.waitUntil || Date.now()>=c.waitUntil,'Masa pengajuan keberatan belum selesai.');check(!c.pickup,'Penerimaan sudah dicatat.')
-      c.pickup={code:digits(),attempts:0};record(i,'Pemilik mengonfirmasi pemeriksaan dan penerimaan fisik');notify(i.custodian,i,'Pemilik telah menerima barang.');return
+      c.pickup={code:digits(),attempts:0};record(i,'Pemilik mengonfirmasi pemeriksaan dan penerimaan fisik');notify(i.custodian,i,'Pemilik telah menerima barang.',null,`/serah-terima/${i.id}`);return
     }
     if(action==='renew'){
       allow(mine);check(c.pickup?.attempts>=5,'Kode masih aktif.')
@@ -442,20 +491,30 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     const itemId = Number(b.itemId)
     const item = itemId ? items.find(entry => entry.id === itemId && !entry.archived && !entry.cancelled) : null
     check(item, 'Pilih laporan barang terkait untuk memulai chat.', 400)
+    check(!inArchive(item), 'Laporan ini sudah selesai atau diarsipkan. Riwayat percakapan hanya dapat dibaca.', 400)
+    if (item.type === 'temuan' && u.id !== item.custodian) {
+      check(peerId === item.custodian, 'Tanggung jawab barang berada pada penyimpan saat ini. Hubungi penyimpan atau petugas yang berwenang.')
+    }
     let chat = directChats.find(c => c.itemId === item.id && c.participants.includes(u.id) && c.participants.includes(peerId))
     if (!chat) {
-      const peerOwnsOrHolds = item.author === peerId || item.custodian === peerId
-      check(!inArchive(item) && peerOwnsOrHolds, 'Chat hanya dapat dimulai ke pelapor atau penyimpan laporan aktif.')
+      const peerOwnsOrHolds = item.type === 'hilang' ? item.author === peerId : item.custodian === peerId
+      check(peerOwnsOrHolds, 'Chat hanya dapat dimulai ke pelapor atau penyimpan laporan aktif.')
       chat = { id: randomUUID(), participants: [u.id, peerId], itemId: item.id, messages: [], lastRead: {} }
       directChats.push(chat)
+    }
+    const requestId = b.requestId === undefined ? undefined : field(b.requestId, 'ID pengiriman', 80)
+    if (requestId && chat.messages.some(m => m.from === u.id && m.requestId === requestId)) {
+      return { id: chat.id }
     }
     const text = b.text ? field(b.text, 'pesan') : ''
     const attachment = image(b.attachment)
     check(text || attachment, 'Tulis pesan atau lampirkan foto.')
-    chat.messages.push({ id: randomUUID(), from: u.id, byName: u.name, role: u.role, text, attachment, time: timestamp() })
+    chat.messages.push({ id: randomUUID(), from: u.id, requestId, byName: u.name, role: u.role, text, attachment, time: timestamp() })
     chat.lastRead[u.id] = chat.messages.length
+    const directChatPath = `/chat?akun=${u.id}&barang=${item.id}`
+    upsertChatNotice(peer.id, item, u.name, directChatPath)
     if (peer?.whatsapp) {
-      outbox.enqueue({ recipientId: peer.id, whatsapp: peer.whatsapp, eventType: 'chat_message', params: [`barang ${item.name}`], internalPath: `/chat?akun=${u.id}&barang=${item.id}` })
+      outbox.enqueue({ recipientId: peer.id, whatsapp: peer.whatsapp, eventType: 'chat_message', params: [`barang ${item.name}`], internalPath: directChatPath })
     }
     return { id: chat.id }
   }
@@ -468,6 +527,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     for (const chat of directChats) {
       if (chat.participants.includes(u.id) && chat.participants.includes(peerId) && (!itemId || chat.itemId === itemId)) {
         chat.lastRead[u.id] = chat.messages.length
+        markChatNoticesRead(u.id, `/chat?akun=${peerId}&barang=${chat.itemId}`)
       }
     }
   }

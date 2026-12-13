@@ -530,6 +530,41 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     }
   }
 
+  async function upsertChatNotice(db, recipientId, reportId, itemName, senderName, internalPath) {
+    if (!recipientId || !reportId) return
+    const pref = await outbox.getPreference(recipientId, 'chat_message', db)
+    if (!pref.inAppEnabled) return
+    const existing = await db.query(
+      `SELECT id, message FROM notifications
+        WHERE recipient_id = $1 AND event_type = 'chat_message' AND internal_path = $2 AND read_at IS NULL
+        ORDER BY id DESC LIMIT 1`,
+      [recipientId, internalPath],
+    )
+    if (existing.rowCount > 0) {
+      const m = String(existing.rows[0].message || '').match(/mengirimkan\s+(\d+)\s+pesan\s+baru/i)
+      const nextCount = (m ? Number(m[1]) : 1) + 1
+      await db.query(
+        'UPDATE notifications SET message = $2, sent_at = NOW() WHERE id = $1',
+        [existing.rows[0].id, `${senderName} mengirimkan ${nextCount} pesan baru terkait ${itemName}.`],
+      )
+    } else {
+      await db.query(
+        `INSERT INTO notifications (recipient_id, report_id, message, event_type, internal_path)
+         VALUES ($1, $2, $3, 'chat_message', $4)`,
+        [recipientId, reportId, `${senderName} mengirimkan 1 pesan baru terkait ${itemName}.`, internalPath],
+      )
+    }
+  }
+
+  async function markChatNoticesRead(db, recipientId, internalPath) {
+    if (!recipientId || !internalPath) return
+    await db.query(
+      `UPDATE notifications SET read_at = NOW()
+        WHERE recipient_id = $1 AND event_type = 'chat_message' AND read_at IS NULL AND internal_path = $2`,
+      [recipientId, internalPath],
+    )
+  }
+
   async function sweepDeadlines(db, state) {
     const now = Date.now()
     let changed = false
@@ -1748,6 +1783,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
            ON CONFLICT (claim_id, account_id) DO UPDATE SET read_count = EXCLUDED.read_count`,
           [c.id, u.id, c.messages.length],
         )
+        await markChatNoticesRead(client, u.id, `/chat?klaim=${c.id}&barang=${i.id}`)
         return
       }
 
@@ -1779,6 +1815,21 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
            ON CONFLICT (claim_id, account_id) DO UPDATE SET read_count = EXCLUDED.read_count`,
           [c.id, u.id, c.messages.length + 1],
         )
+        const claimChatPath = `/chat?klaim=${c.id}&barang=${i.id}`
+        for (const recipientId of new Set([c.actor, i.custodian])) {
+          if (!recipientId || recipientId === u.id) continue
+          await upsertChatNotice(client, recipientId, i.id, i.name, u.name, claimChatPath)
+          const rWa = await client.query('SELECT whatsapp FROM accounts WHERE id = $1', [recipientId])
+          if (rWa.rows[0]?.whatsapp) {
+            await outbox.enqueue({
+              recipientId,
+              whatsapp: rWa.rows[0].whatsapp,
+              eventType: 'chat_message',
+              params: [`klaim ${i.name}`],
+              internalPath: claimChatPath,
+            }, client)
+          }
+        }
         return
       }
 
@@ -1934,8 +1985,20 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const peerRes = await client.query('SELECT id, active FROM accounts WHERE id = $1', [peerId])
       check(peerRes.rows[0]?.active, 'Akun tujuan tidak tersedia.', 404)
 
-      const [participantA, participantB] = u.id < peerId ? [u.id, peerId] : [peerId, u.id]
       const itemId = b.itemId ? Number(b.itemId) : null
+      check(itemId, 'Pilih laporan barang terkait untuk memulai chat.', 400)
+      const itemRes = await client.query(
+        'SELECT id, name, type, author_id, custodian_id, archived, cancelled, returned, inactive FROM reports WHERE id = $1',
+        [itemId],
+      )
+      const rep = itemRes.rows[0]
+      check(rep && !rep.archived && !rep.cancelled, 'Pilih laporan barang terkait untuk memulai chat.', 400)
+      check(!rep.returned && !rep.inactive, 'Laporan ini sudah selesai atau diarsipkan. Riwayat percakapan hanya dapat dibaca.', 400)
+      if (rep.type === 'temuan' && u.id !== rep.custodian_id) {
+        check(peerId === rep.custodian_id, 'Tanggung jawab barang berada pada penyimpan saat ini. Hubungi penyimpan atau petugas yang berwenang.')
+      }
+
+      const [participantA, participantB] = u.id < peerId ? [u.id, peerId] : [peerId, u.id]
 
       let chatRes = await client.query(
         'SELECT id, item_id FROM direct_chats WHERE participant_a = $1 AND participant_b = $2 FOR UPDATE',
@@ -1943,6 +2006,8 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       )
       let chatId
       if (chatRes.rowCount === 0) {
+        const peerAuthorized = rep.type === 'hilang' ? rep.author_id === peerId : rep.custodian_id === peerId
+        check(peerAuthorized, 'Chat hanya dapat dimulai ke pelapor atau penyimpan laporan aktif.')
         chatId = randomUUID()
         await client.query(
           'INSERT INTO direct_chats (id, participant_a, participant_b, item_id) VALUES ($1, $2, $3, $4)',
@@ -1966,14 +2031,17 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const readCol = u.id === participantA ? 'last_read_a' : 'last_read_b'
       await client.query(`UPDATE direct_chats SET ${readCol} = $2 WHERE id = $1`, [chatId, countRes.rows[0].total])
 
+      const directChatPath = `/chat?akun=${u.id}&barang=${itemId}`
+      await upsertChatNotice(client, peerId, itemId, rep.name, u.name, directChatPath)
+
       const peerWa = await client.query('SELECT whatsapp FROM accounts WHERE id = $1', [peerId])
       if (peerWa.rows[0]?.whatsapp) {
         await outbox.enqueue({
           recipientId: peerId,
           whatsapp: peerWa.rows[0].whatsapp,
           eventType: 'chat_message',
-          params: [itemId ? `laporan #${itemId}` : 'percakapan langsung'],
-          internalPath: `/chat?akun=${u.id}${itemId ? '&barang=' + itemId : ''}`,
+          params: [`barang ${rep.name}`],
+          internalPath: directChatPath,
         }, client)
       }
 
@@ -1985,19 +2053,23 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     })
   }
 
-  async function readDirectChat(u, peerId) {
+  async function readDirectChat(u, peerId, b = {}) {
     allow(personal(u) && isAccountActive(u))
     if (!peerId || peerId === u.id) return
     const [participantA, participantB] = u.id < peerId ? [u.id, peerId] : [peerId, u.id]
     const chatRes = await pool.query(
-      'SELECT id FROM direct_chats WHERE participant_a = $1 AND participant_b = $2',
+      'SELECT id, item_id FROM direct_chats WHERE participant_a = $1 AND participant_b = $2',
       [participantA, participantB],
     )
     if (chatRes.rowCount === 0) return
     const chatId = chatRes.rows[0].id
+    const resolvedItemId = Number(b.itemId) || chatRes.rows[0].item_id
     const countRes = await pool.query('SELECT count(*)::int AS total FROM direct_messages WHERE chat_id = $1', [chatId])
     const readCol = u.id === participantA ? 'last_read_a' : 'last_read_b'
     await pool.query(`UPDATE direct_chats SET ${readCol} = $2 WHERE id = $1`, [chatId, countRes.rows[0].total])
+    if (resolvedItemId) {
+      await markChatNoticesRead(pool, u.id, `/chat?akun=${peerId}&barang=${resolvedItemId}`)
+    }
   }
 
   async function messageImage(u, id, claimId, messageId) {

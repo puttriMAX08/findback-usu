@@ -572,9 +572,11 @@ test('chat laporan ke pemilik atau pelapor kehilangan dan notifikasi chat terpis
   const claim=item(finder).claims[0]
   const noticeCountBefore=db.snapshot(finder).notices.length
   db.act(owner,3,'message',{claim:claim.id,text:'Ini detail tambahannya'})
-  assert.equal(db.snapshot(finder).notices.length,noticeCountBefore)
-  assert.equal(db.snapshot(finder).chatUnread,1)
-  assert.equal(item(finder).claims[0].unread,1)
+  assert.equal(db.snapshot(finder).notices.length,noticeCountBefore+1)
+  db.act(owner,3,'message',{claim:claim.id,text:'Pesan kedua di percakapan sama tidak menambah entri notifikasi'})
+  assert.equal(db.snapshot(finder).notices.length,noticeCountBefore+1)
+  assert.equal(db.snapshot(finder).chatUnread,2)
+  assert.equal(item(finder).claims[0].unread,2)
 
   db.act(finder,3,'read-chat',{claim:claim.id})
   assert.equal(db.snapshot(finder).chatUnread,0)
