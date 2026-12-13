@@ -21,6 +21,7 @@ export function Admin({
   role, user, items = [], catalog, registrations = [], identityDisputes = [], adminData,
   unreadNotices = 0, error, setError, logout,
   reviewRegistration, adminAccountAction, assignStaffService,
+  reviewDataChangeRequest, reviewRecoveryRequest,
   createFacultyService, updateFacultyService, toggleFacultyService, deleteFacultyService,
   revokeChatAccess, updateSystemSettings, resolveIdentityDispute, savePhotoModeration, act,
 }) {
@@ -106,10 +107,14 @@ export function Admin({
           <AdminUsersSection
             registrations={registrations}
             facultyServices={adminData?.facultyServices || []}
+            dataChangeRequests={adminData?.dataChangeRequests || []}
+            recoveryRequests={adminData?.recoveryRequests || []}
             initialTab={usersTabHint}
             reviewRegistration={reviewRegistration}
             adminAccountAction={adminAccountAction}
             assignStaffService={assignStaffService}
+            reviewDataChangeRequest={reviewDataChangeRequest}
+            reviewRecoveryRequest={reviewRecoveryRequest}
             onFeedback={setFeedback}
           />
         )}

@@ -19,6 +19,8 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   if (!state.duplicateSignals) state.duplicateSignals = []
   if (!state.loginAttempts) state.loginAttempts = new Map()
   if (!state.identityDisputes) state.identityDisputes = []
+  if (!state.dataChangeRequests) state.dataChangeRequests = []
+  if (!state.recoveryRequests) state.recoveryRequests = []
   if (!state.waOutbox) state.waOutbox = []
   if (!state.notificationPrefs) state.notificationPrefs = new Map()
   if (!state.facultyServices) {
@@ -83,7 +85,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
         notices.unshift({ id: recipientId, item: item?.id ?? null, eventType, internalPath, text, time: timestamp(), matchKey: matchKeyVal, read: false })
       }
       const acc = accounts.get(recipientId)
-      if (inferred && acc?.whatsapp) {
+      if (process.env.ENABLE_WHATSAPP_NOTIFICATIONS === 'true' && inferred && acc?.whatsapp) {
         outbox.enqueue({
           recipientId,
           whatsapp: acc.whatsapp,
@@ -159,13 +161,13 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     notifyMatches(i)
     if (isKtmReport(i)) {
       const authorAcc = accounts.get(u.id)
-      if (authorAcc?.whatsapp) {
+      if (process.env.ENABLE_WHATSAPP_NOTIFICATIONS === 'true' && authorAcc?.whatsapp) {
         outbox.enqueue({ recipientId: u.id, whatsapp: authorAcc.whatsapp, eventType: 'ktm_hint', params: [i.name], internalPath: `/barang/${i.id}`, idempotencyKey: `ktm:${i.id}` })
       }
     }
     if (target) {
       const targetAcc = accounts.get(target)
-      if (targetAcc?.whatsapp) {
+      if (process.env.ENABLE_WHATSAPP_NOTIFICATIONS === 'true' && targetAcc?.whatsapp) {
         outbox.enqueue({ recipientId: target, whatsapp: targetAcc.whatsapp, eventType: 'deposit_reminder', params: [i.name], internalPath: '/petugas', idempotencyKey: `deposit:${i.id}:${target}` })
       }
     }
@@ -433,7 +435,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
         if (recipientId === u.id) continue
         upsertChatNotice(recipientId, i, u.name, claimChatPath)
         const acc = accounts.get(recipientId)
-        if (acc?.whatsapp) {
+        if (process.env.ENABLE_WHATSAPP_NOTIFICATIONS === 'true' && acc?.whatsapp) {
           outbox.enqueue({ recipientId, whatsapp: acc.whatsapp, eventType: 'chat_message', params: [`klaim ${i.name}`], internalPath: claimChatPath })
         }
       }
@@ -576,7 +578,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     chat.lastRead[u.id] = chat.messages.length
     const directChatPath = `/chat?akun=${u.id}&barang=${item.id}`
     upsertChatNotice(peer.id, item, u.name, directChatPath)
-    if (peer?.whatsapp) {
+    if (process.env.ENABLE_WHATSAPP_NOTIFICATIONS === 'true' && peer?.whatsapp) {
       outbox.enqueue({ recipientId: peer.id, whatsapp: peer.whatsapp, eventType: 'chat_message', params: [`barang ${item.name}`], internalPath: directChatPath })
     }
     return { id: chat.id }
@@ -649,7 +651,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       id: target.id, item: null, eventType: 'account_security', internalPath: '/profil',
       text: `Tindakan admin (${action}): ${reason}`, time: timestamp(), read: false,
     })
-    if (target.whatsapp) {
+    if (process.env.ENABLE_WHATSAPP_NOTIFICATIONS === 'true' && target.whatsapp) {
       outbox.enqueue({ recipientId: target.id, whatsapp: target.whatsapp, eventType: 'account_security', params: [`Tindakan akun (${action})`], internalPath: '/profil' })
     }
     audit(u, `account_${action}`, 'account', target.id, reason, 'success', { activeCustodyCount: activeCustody.length })

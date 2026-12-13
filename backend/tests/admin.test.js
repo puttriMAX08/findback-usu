@@ -49,8 +49,9 @@ test('Hak akses: user/petugas ditolak dari API admin, admin dilarang klaim/lapor
   assert.throws(() => db.createFacultyService(staff, { name: 'Pos Baru', storageLocation: 'Lobi' }), { status: 403 })
   assert.throws(() => db.updateSystemSettings(ari, { settings: { appealWindowMinutes: 10 }, reason: 'Ubah' }), { status: 403 })
 
-  // Petugas belum disetujui tidak boleh login
-  assert.throws(() => login('kebersihan'), { status: 403 })
+  // Petugas belum disetujui dapat login terbatas tetapi ditolak melakukan transaksi/operasional
+  const pendingStaff = db.user(login('kebersihan').token)
+  assert.throws(() => db.create(pendingStaff, { type: 'temuan', name: 'Tes', cat: 'Dompet', color: 'Hitam', loc: 'Lab', date: '2026-11-28', desc: 'Tes' }), { status: 403 })
 
   // Admin tidak boleh buat laporan atau mengajukan klaim atau konfirmasi serah terima
   assert.throws(() => db.create(admin, { type: 'hilang', name: 'Tes', cat: 'Dompet', color: 'Hitam', loc: 'Lab', date: '2026-11-28' }), { status: 403 })

@@ -56,6 +56,12 @@ export function useBackend() {
   const resetPassword = body => mutate(() => request('/sessions/password/reset', { method: 'POST', body }))
   const reportIdentityDispute = body => mutate(() => request('/sessions/identity-dispute', { method: 'POST', body }))
   const completeProfile = body => mutate(() => request('/profile/complete', { method: 'POST', body }))
+  const resubmitRegistration = body => mutate(() => request('/profile/resubmit', { method: 'POST', body }))
+  const updateSafeProfile = body => mutate(() => request('/profile/update', { method: 'POST', body }))
+  const changePassword = body => mutate(() => request('/profile/change-password', { method: 'POST', body }))
+  const submitDataChangeRequest = body => mutate(() => request('/profile/change-requests', { method: 'POST', body }))
+  const reviewDataChangeRequest = (id, body) => mutate(() => request('/admin/change-requests/' + id + '/review', { method: 'POST', body }))
+  const reviewRecoveryRequest = (id, body) => mutate(() => request('/admin/recovery-requests/' + id + '/review', { method: 'POST', body }))
   const requestWhatsappChange = body => mutate(() => request('/profile/whatsapp/request', { method: 'POST', body }))
   const verifyWhatsappChange = body => mutate(async () => {
     const res = await request('/profile/whatsapp/verify', { method: 'POST', body })
@@ -82,12 +88,15 @@ export function useBackend() {
     chatUnread: data?.chatUnread || 0,
     unreadNotices: data?.unreadNotices || 0,
     notificationPrefs: data?.notificationPrefs || [],
+    myDataChangeRequests: data?.myDataChangeRequests || [],
     adminData: data?.adminData || null,
     role: data?.user?.role,
     ready: Boolean(data),
     error, setError, login, verifyOtp, resendOtp,
     forgotPassword, resetPassword, reportIdentityDispute,
-    completeProfile, requestWhatsappChange, verifyWhatsappChange,
+    completeProfile, resubmitRegistration, updateSafeProfile, changePassword,
+    submitDataChangeRequest, reviewDataChangeRequest, reviewRecoveryRequest,
+    requestWhatsappChange, verifyWhatsappChange,
     updateNotificationPreferences, markNotificationsRead,
     logout, logoutAll,
     create: body => mutate(() => request('/items', { method: 'POST', body })),

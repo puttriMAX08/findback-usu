@@ -3,7 +3,7 @@ import { publicUser, selfUser } from './accounts.js'
 import { CATS } from '../config/categories.js'
 import { dateLabel, reportToday, futureReportDateError } from '../utils/reportDate.js'
 import { AREA, LOKASI_PRESET, inArea } from '../config/locations.js'
-import { IDENTITY_TYPES, REQUESTABLE_ROLES, accountStatus, isAccountActive, isRegistrationProofEnabled } from '../utils/registration.js'
+import { IDENTITY_TYPES, REQUESTABLE_ROLES, USER_TYPES, STUDY_PROGRAMS, accountStatus, isAccountActive, isRegistrationProofEnabled } from '../utils/registration.js'
 import { PREFERENCE_EVENTS } from '../config/waTemplates.js'
 import { isDevOutboxEnabled } from './whatsappProvider.js'
 import { MODERATION_CATEGORIES, COMPLAINT_CATEGORIES, SETTINGS_META, resolveSettings } from '../config/settings.js'
@@ -20,6 +20,8 @@ export function createReportQueries({
   directChats = [],
   duplicateSignals = [],
   identityDisputes = [],
+  dataChangeRequests = [],
+  recoveryRequests = [],
   notificationPrefs = new Map(),
   facultyServices = null,
   accountWarnings = [],
@@ -225,6 +227,8 @@ export function createReportQueries({
       areas: AREA.map(({ id, label }) => ({ id, label })),
       identityTypes: IDENTITY_TYPES,
       requestableRoles: REQUESTABLE_ROLES,
+      userTypes: USER_TYPES,
+      studyPrograms: STUDY_PROGRAMS,
       notificationEvents: PREFERENCE_EVENTS,
       moderationCategories: MODERATION_CATEGORIES,
       complaintCategories: COMPLAINT_CATEGORIES,
@@ -388,8 +392,20 @@ export function createReportQueries({
           actorName: l.actorId ? (accounts.get(l.actorId)?.name || l.actorId) : 'Sistem',
         })),
         physicalCheckIds: physicalCheckItems.map(i => i.id),
+        dataChangeRequests: dataChangeRequests.slice(0, 100).map(({ id, accountId, accountName, fieldName, oldValue, newValue, reason, status, reviewReason, createdAt }) => ({
+          id, accountId, accountName, fieldName, oldValue, newValue, reason, status, reviewReason, createdAt,
+        })),
+        recoveryRequests: recoveryRequests.slice(0, 100).map(({ id, accountId, accountName, identityNumber, email, note, status, reviewReason, tokenExpiresAt, createdAt }) => ({
+          id, accountId, accountName, identityNumber, email, note, status, reviewReason, tokenExpiresAt, createdAt,
+        })),
       }
     }
+
+    const myDataChangeRequests = u ? dataChangeRequests
+      .filter(r => r.accountId === u.id)
+      .map(({ id, fieldName, oldValue, newValue, reason, status, reviewReason, createdAt }) => ({
+        id, fieldName, oldValue, newValue, reason, status, reviewReason, createdAt,
+      })) : []
 
     return {
       catalog,
@@ -401,6 +417,7 @@ export function createReportQueries({
       chatUnread,
       unreadNotices,
       notificationPrefs: myNotificationPrefs,
+      myDataChangeRequests,
       registrations,
       adminData,
       identityDisputes: isAdmin ? identityDisputes.map(d => ({

@@ -75,6 +75,24 @@ export function createPrivateControllers(store) {
     async completeProfile(req, res) {
       res.json(await store.completeProfile(req.actor, req.body || {}))
     },
+    async resubmitRegistration(req, res) {
+      res.json(await store.resubmitRegistration(req.actor, req.body || {}))
+    },
+    async updateSafeProfile(req, res) {
+      res.json(await store.updateSafeProfile(req.actor, req.body || {}))
+    },
+    async changePassword(req, res) {
+      res.json(await store.changePassword(req.actor, req.body || {}, req.token))
+    },
+    async submitDataChangeRequest(req, res) {
+      res.status(201).json(await store.submitDataChangeRequest(req.actor, req.body || {}))
+    },
+    async reviewDataChangeRequest(req, res) {
+      res.json(await store.reviewDataChangeRequest(req.actor, req.params.id, req.body || {}))
+    },
+    async reviewRecoveryRequest(req, res) {
+      res.json(await store.reviewRecoveryRequest(req.actor, req.params.id, req.body || {}))
+    },
     async requestWhatsappChange(req, res) {
       res.json(await store.requestWhatsappChange(req.actor, req.body || {}, { ip: clientIp(req) }))
     },

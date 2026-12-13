@@ -6,10 +6,28 @@ import { image } from '../schema/report.js'
 export const ACCOUNT_STATUS = {
   PENDING_OTP: 'PENDING_OTP',
   PENDING_APPROVAL: 'PENDING_APPROVAL',
+  NEEDS_REVISION: 'NEEDS_REVISION',
   ACTIVE: 'ACTIVE',
   REJECTED: 'REJECTED',
   SUSPENDED: 'SUSPENDED',
 }
+
+export const USER_TYPES = [
+  { id: 'mahasiswa', label: 'Mahasiswa', defaultIdentity: 'NIM', role: 'user' },
+  { id: 'dosen', label: 'Dosen', defaultIdentity: 'NIP', role: 'user' },
+  { id: 'tendik', label: 'Tenaga Kependidikan', defaultIdentity: 'NIP', role: 'user' },
+  { id: 'petugas', label: 'Petugas Layanan Fakultas', defaultIdentity: 'ID_PETUGAS', role: 'staff' },
+]
+
+export const STUDY_PROGRAMS = [
+  'S1 Ilmu Komputer',
+  'S1 Teknologi Informasi',
+  'S2 Teknik Informatika',
+  'S2 Sains Data dan Kecerdasan Buatan',
+  'S3 Ilmu Komputer',
+]
+
+export const RECOVERY_TOKEN_TTL_MS = 30 * 60_000
 
 export const IDENTITY_TYPES = [
   { id: 'NIM', label: 'NIM (Mahasiswa)' },
@@ -86,10 +104,11 @@ export function isAccountActive(account) {
 }
 
 export function statusBlockedMessage(status) {
-  if (status === ACCOUNT_STATUS.PENDING_OTP) return 'Verifikasi OTP WhatsApp terlebih dahulu sebelum masuk.'
-  if (status === ACCOUNT_STATUS.PENDING_APPROVAL) return 'Akun sedang menunggu persetujuan admin.'
-  if (status === ACCOUNT_STATUS.REJECTED) return 'Pendaftaran akun ditolak. Anda dapat mengajukan ulang dari halaman daftar.'
-  if (status === ACCOUNT_STATUS.SUSPENDED) return 'Akun ditangguhkan oleh admin. Hubungi administrasi kampus.'
+  if (status === ACCOUNT_STATUS.PENDING_OTP) return 'Akun sedang menunggu verifikasi identitas oleh Admin.'
+  if (status === ACCOUNT_STATUS.PENDING_APPROVAL) return 'Akun sedang menunggu verifikasi identitas oleh Admin.'
+  if (status === ACCOUNT_STATUS.NEEDS_REVISION) return 'Pendaftaran membutuhkan perbaikan data sesuai catatan Admin.'
+  if (status === ACCOUNT_STATUS.REJECTED) return 'Pendaftaran akun ditolak. Lihat catatan Admin untuk pengajuan ulang.'
+  if (status === ACCOUNT_STATUS.SUSPENDED) return 'Akun ditangguhkan oleh Admin. Hubungi administrasi fakultas.'
   return 'Akun belum aktif.'
 }
 
@@ -116,23 +135,32 @@ export function normalizeIdentity(identityType, identityNumber) {
   const type = field(identityType, 'jenis identitas', 20).toUpperCase()
   check(IDENTITY_TYPES.some(item => item.id === type), 'Jenis identitas tidak valid.', 400)
   const raw = field(identityNumber, 'nomor identitas', 40).replace(/\s+/g, '')
-  if (type === 'ID_PETUGAS') {
-    const cleaned = raw.toUpperCase()
-    check(/^[A-Z0-9-]{3,32}$/.test(cleaned), 'Nomor ID petugas harus 3–32 karakter huruf, angka, atau tanda hubung.', 400)
-    return { identityType: type, identityNumber: cleaned }
-  }
-  check(/^\d{5,32}$/.test(raw), `Nomor ${type} harus berupa angka (5–32 digit).`, 400)
-  return { identityType: type, identityNumber: raw }
+  const cleaned = raw.toUpperCase()
+  check(/^[A-Z0-9._-]{3,32}$/.test(cleaned), `Nomor ${type} harus 3–32 karakter huruf/angka.`, 400)
+  return { identityType: type, identityNumber: cleaned }
 }
 
 export function parseRegistrationInput(b) {
   const name = field(b.name, 'nama lengkap', 80)
-  const { identityType, identityNumber } = normalizeIdentity(b.identityType || (b.nim ? 'NIM' : ''), b.identityNumber ?? b.nim)
+  const rawUserType = b.userType ? field(b.userType, 'jenis pengguna', 24).toLowerCase() : null
+  const matchedUserType = rawUserType ? USER_TYPES.find(t => t.id === rawUserType) : null
+  if (rawUserType) check(matchedUserType, 'Jenis pengguna tidak valid.', 400)
+
+  const requestedRole = field(b.requestedRole || matchedUserType?.role || 'user', 'peran diminta', 20).toLowerCase()
+  check(REQUESTABLE_ROLES.some(r => r.id === requestedRole), 'Peran yang diminta tidak tersedia. Akun admin tidak dapat dibuat melalui registrasi publik.', 400)
+  const userType = matchedUserType?.id || (requestedRole === 'staff' ? 'petugas' : 'mahasiswa')
+
+  const defaultIdType = matchedUserType?.defaultIdentity || (b.nim ? 'NIM' : requestedRole === 'staff' ? 'ID_PETUGAS' : 'NIM')
+  const { identityType, identityNumber } = normalizeIdentity(b.identityType || defaultIdType, b.identityNumber ?? b.nim)
   const whatsapp = normalizeWhatsApp(b.whatsapp)
-  const requestedRole = field(b.requestedRole || 'user', 'peran diminta', 20).toLowerCase()
-  check(REQUESTABLE_ROLES.some(r => r.id === requestedRole), 'Peran yang diminta tidak tersedia. Akun admin hanya dibuat melalui seed/env.', 400)
   const password = field(b.password, 'kata sandi', 128)
   check(password.length >= 8, 'Kata sandi minimal 8 karakter.', 400)
+  if (b.passwordConfirm !== undefined && b.passwordConfirm !== '') {
+    check(b.passwordConfirm === password, 'Konfirmasi kata sandi tidak cocok.', 400)
+  }
+
+  const studyProgram = userType === 'mahasiswa' && b.studyProgram ? field(b.studyProgram, 'program studi', 80) : null
+  const requestedServiceUnit = userType === 'petugas' && b.requestedServiceUnit ? field(b.requestedServiceUnit, 'unit layanan diajukan', 80) : null
 
   const email = b.email
     ? field(b.email, 'email', 120).toLowerCase()
@@ -141,17 +169,18 @@ export function parseRegistrationInput(b) {
 
   const truthy = v => v === true || v === 'true' || v === 'on' || v === '1'
   check(truthy(b.privacyConsent), 'Anda wajib menyetujui kebijakan privasi.', 400)
-  check(truthy(b.waOptIn), 'Anda wajib menyetujui pengiriman OTP dan kabar lewat WhatsApp.', 400)
-  check(truthy(b.honestyPledge), 'Anda wajib menyetujui pernyataan kejujuran data.', 400)
+  check(truthy(b.termsConsent) || truthy(b.honestyPledge), 'Anda wajib menyetujui ketentuan penggunaan dan pernyataan kejujuran data.', 400)
 
   let proofAttachment = null
   if (b.proofAttachment) {
-    check(isRegistrationProofEnabled(), 'Unggah bukti status saat ini sedang dinonaktifkan.', 400)
     proofAttachment = image(b.proofAttachment) || null
   }
 
   return {
     name,
+    userType,
+    studyProgram,
+    requestedServiceUnit,
     identityType,
     identityNumber,
     nim: identityType === 'NIM' ? identityNumber : null,
@@ -161,6 +190,10 @@ export function parseRegistrationInput(b) {
     password,
     proofAttachment,
   }
+}
+
+export function hashRecoveryToken(token) {
+  return createHmac('sha256', otpSecret()).update(`recovery:${token}`).digest('hex')
 }
 
 function otpSecret() {

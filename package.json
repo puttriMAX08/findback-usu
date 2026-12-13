@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node backend/index.js",
-    "test": "node --test backend/tests/store.test.js backend/tests/admin.test.js backend/tests/chat_notifications.test.js backend/tests/e2e_exceptions.test.js",
+    "test": "node --test backend/tests/store.test.js backend/tests/admin.test.js backend/tests/chat_notifications.test.js backend/tests/e2e_exceptions.test.js backend/tests/accounts_nonwa.test.js",
     "db:migrate": "node backend/schema/migrate.js",
     "db:seed": "node backend/schema/migrate.js --seed"
   },

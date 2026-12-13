@@ -8,8 +8,9 @@ import { PageHeader, StatusBadge, EmptyState, PaginationBar } from '../../compon
 import PhotoModeration from '../../components/PhotoModeration'
 
 const STATUS_LABELS = {
-  PENDING_APPROVAL: 'Menunggu persetujuan',
-  PENDING_OTP: 'Menunggu OTP',
+  PENDING_APPROVAL: 'Menunggu verifikasi',
+  PENDING_OTP: 'Menunggu verifikasi',
+  NEEDS_REVISION: 'Membutuhkan perbaikan',
   ACTIVE: 'Aktif',
   REJECTED: 'Ditolak',
   SUSPENDED: 'Ditangguhkan',
@@ -17,7 +18,8 @@ const STATUS_LABELS = {
 
 const STATUS_TONES = {
   PENDING_APPROVAL: 'warning',
-  PENDING_OTP: 'neutral',
+  PENDING_OTP: 'warning',
+  NEEDS_REVISION: 'info',
   ACTIVE: 'success',
   REJECTED: 'danger',
   SUSPENDED: 'danger',
@@ -1110,10 +1112,14 @@ export function AdminComplaintsSection({ items = [], identityDisputes = [], act,
 export function AdminUsersSection({
   registrations = [],
   facultyServices = [],
+  dataChangeRequests = [],
+  recoveryRequests = [],
   initialTab = 'pending',
   reviewRegistration,
   adminAccountAction,
   assignStaffService,
+  reviewDataChangeRequest,
+  reviewRecoveryRequest,
   onFeedback,
 }) {
   const [subtab, setSubtab] = useState(initialTab)
@@ -1123,6 +1129,7 @@ export function AdminUsersSection({
 
   const [reason, setReason] = useState('')
   const [serviceId, setServiceId] = useState('')
+  const [issuedRecovery, setIssuedRecovery] = useState(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -1131,19 +1138,22 @@ export function AdminUsersSection({
   }, [initialTab])
 
   const counts = {
-    pending: registrations.filter(r => r.status === 'PENDING_APPROVAL').length,
+    pending: registrations.filter(r => r.status === 'PENDING_APPROVAL' || r.status === 'PENDING_OTP').length,
+    revision: registrations.filter(r => r.status === 'NEEDS_REVISION').length,
     users: registrations.filter(r => r.role !== 'staff' && r.requestedRole !== 'staff' && r.status === 'ACTIVE').length,
     staff: registrations.filter(r => (r.role === 'staff' || r.requestedRole === 'staff') && r.status === 'ACTIVE').length,
-    inactive: registrations.filter(r => r.status === 'SUSPENDED' || r.status === 'REJECTED' || r.status === 'PENDING_OTP').length,
-    all: registrations.length,
+    inactive: registrations.filter(r => r.status === 'SUSPENDED' || r.status === 'REJECTED').length,
+    changes: dataChangeRequests.filter(r => r.status === 'PENDING').length,
+    recovery: recoveryRequests.filter(r => r.status === 'PENDING').length,
   }
 
   const filtered = registrations.filter(r => {
     const isStaff = r.role === 'staff' || r.requestedRole === 'staff'
-    if (subtab === 'pending' && r.status !== 'PENDING_APPROVAL') return false
+    if (subtab === 'pending' && r.status !== 'PENDING_APPROVAL' && r.status !== 'PENDING_OTP') return false
+    if (subtab === 'revision' && r.status !== 'NEEDS_REVISION') return false
     if (subtab === 'users' && (isStaff || r.status !== 'ACTIVE')) return false
     if (subtab === 'staff' && (!isStaff || r.status !== 'ACTIVE')) return false
-    if (subtab === 'inactive' && r.status !== 'SUSPENDED' && r.status !== 'REJECTED' && r.status !== 'PENDING_OTP') return false
+    if (subtab === 'inactive' && r.status !== 'SUSPENDED' && r.status !== 'REJECTED') return false
     if (query.trim()) {
       const hay = `${r.name} ${r.email || ''} ${r.identityNumber || ''} ${r.whatsapp || ''}`.toLowerCase()
       if (!hay.includes(query.trim().toLowerCase())) return false
@@ -1171,8 +1181,37 @@ export function AdminUsersSection({
     if (!selected || !reason.trim() || busy) return
     setBusy(true)
     try {
-      const ok = await reviewRegistration(selected.id, { decision, reason: reason.trim() })
+      const ok = await reviewRegistration(selected.id, {
+        decision,
+        reason: reason.trim(),
+        serviceUnitId: serviceId || undefined,
+      })
       if (ok) { setReason(''); onFeedback(`Keputusan (${decision}) untuk ${selected.name} tercatat.`) }
+    } finally { setBusy(false) }
+  }
+
+  async function doReviewChange(reqItem, decision) {
+    const note = window.prompt(`Alasan keputusan (${decision}) untuk perubahan ${reqItem.fieldName} milik ${reqItem.accountName}:`)
+    if (!note || !note.trim() || busy) return
+    setBusy(true)
+    try {
+      const ok = await reviewDataChangeRequest(reqItem.id, { decision, reason: note.trim() })
+      if (ok) onFeedback(`Permintaan perubahan data (${reqItem.fieldName}) telah ${decision === 'approve' ? 'disetujui' : 'ditolak'}.`)
+    } finally { setBusy(false) }
+  }
+
+  async function doReviewRecovery(reqItem, decision) {
+    const note = window.prompt(`Alasan keputusan (${decision}) pemulihan sandi untuk ${reqItem.accountName}:`)
+    if (!note || !note.trim() || busy) return
+    setBusy(true)
+    try {
+      const res = await reviewRecoveryRequest(reqItem.id, { decision, reason: note.trim() })
+      if (res?.recoveryToken) {
+        setIssuedRecovery({ name: reqItem.accountName, token: res.recoveryToken, expiresAt: res.expiresAt })
+        onFeedback(`Kode pemulihan sekali pakai untuk ${reqItem.accountName} diterbitkan (berlaku 30 menit).`)
+      } else if (res) {
+        onFeedback(`Permintaan pemulihan untuk ${reqItem.accountName} ditolak.`)
+      }
     } finally { setBusy(false) }
   }
 
@@ -1206,11 +1245,13 @@ export function AdminUsersSection({
       <section className="adm-panel">
         <div className="adm-subtabs" role="tablist">
           {[
-            ['pending', 'Menunggu Persetujuan', counts.pending],
+            ['pending', 'Menunggu Verifikasi', counts.pending],
+            ['revision', 'Perlu Perbaikan', counts.revision],
             ['users', 'Pengguna Aktif', counts.users],
-            ['staff', 'Petugas Aktif', counts.staff],
-            ['inactive', 'Ditangguhkan / Lainnya', counts.inactive],
-            ['all', 'Semua Akun', counts.all],
+            ['staff', 'Petugas', counts.staff],
+            ['inactive', 'Dibatasi / Ditolak', counts.inactive],
+            ['changes', 'Perubahan Data', counts.changes],
+            ['recovery', 'Pemulihan Akun', counts.recovery],
           ].map(([id, label, count]) => (
             <button
               key={id}
@@ -1218,11 +1259,93 @@ export function AdminUsersSection({
               className={`adm-subtab${subtab === id ? ' is-active' : ''}`}
               onClick={() => { setSubtab(id); setPage(1); setSelectedId(null) }}
             >
-              {label} <span>{count}</span>
+              {label} {count > 0 && <span>{count}</span>}
             </button>
           ))}
         </div>
 
+        {issuedRecovery && (
+          <div className="adm-banner is-success" style={{ margin: 14 }}>
+            <span>
+              <strong>Kode pemulihan sekali pakai untuk {issuedRecovery.name}:</strong>{' '}
+              <code>{issuedRecovery.token}</code> (berlaku 30 menit — serahkan melalui kanal terverifikasi kampus; kode tidak ditampilkan ulang).
+            </span>
+            <button type="button" className="adm-btn is-secondary is-sm" onClick={() => setIssuedRecovery(null)}>Tutup</button>
+          </div>
+        )}
+
+        {subtab === 'changes' ? (
+          dataChangeRequests.length > 0 ? (
+            <div className="adm-table-wrap">
+              <table className="adm-table">
+                <thead>
+                  <tr>
+                    <th>Pengguna</th>
+                    <th>Data Diubah</th>
+                    <th>Nilai Baru</th>
+                    <th>Alasan</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: 'right' }}>Tindakan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dataChangeRequests.map(req => (
+                    <tr key={req.id}>
+                      <td><strong>{req.accountName}</strong></td>
+                      <td>{req.fieldName}</td>
+                      <td>{req.newValue}</td>
+                      <td>{req.reason}</td>
+                      <td><StatusBadge tone={req.status === 'APPROVED' ? 'success' : req.status === 'REJECTED' ? 'danger' : 'warning'}>{req.status}</StatusBadge></td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        {req.status === 'PENDING' && (
+                          <div className="adm-row" style={{ justifyContent: 'flex-end' }}>
+                            <button type="button" className="adm-btn is-primary is-sm" disabled={busy} onClick={() => doReviewChange(req, 'approve')}>Setujui</button>
+                            <button type="button" className="adm-btn is-danger is-sm" disabled={busy} onClick={() => doReviewChange(req, 'reject')}>Tolak</button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <EmptyState icon={Users} message="Belum ada permintaan perubahan data." />
+        ) : subtab === 'recovery' ? (
+          recoveryRequests.length > 0 ? (
+            <div className="adm-table-wrap">
+              <table className="adm-table">
+                <thead>
+                  <tr>
+                    <th>Akun</th>
+                    <th>Identitas &amp; Email</th>
+                    <th>Keterangan</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: 'right' }}>Tindakan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recoveryRequests.map(req => (
+                    <tr key={req.id}>
+                      <td><strong>{req.accountName}</strong></td>
+                      <td>{req.identityNumber || '—'} · {req.email}</td>
+                      <td>{req.note || '—'}</td>
+                      <td><StatusBadge tone={req.status === 'COMPLETED' || req.status === 'APPROVED' ? 'success' : req.status === 'REJECTED' ? 'danger' : 'warning'}>{req.status}</StatusBadge></td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        {req.status === 'PENDING' && (
+                          <div className="adm-row" style={{ justifyContent: 'flex-end' }}>
+                            <button type="button" className="adm-btn is-primary is-sm" disabled={busy} onClick={() => doReviewRecovery(req, 'approve')}>Terbitkan Kode Reset</button>
+                            <button type="button" className="adm-btn is-danger is-sm" disabled={busy} onClick={() => doReviewRecovery(req, 'reject')}>Tolak</button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <EmptyState icon={Users} message="Belum ada permintaan pemulihan akun." />
+        ) : (
+        <>
         <div className="adm-filter-bar">
           <input
             className="adm-input adm-search-input"
@@ -1349,27 +1472,31 @@ export function AdminUsersSection({
               </details>
             )}
 
-            {selected.status !== 'PENDING_OTP' && (
-              <div className="adm-field">
-                <label>Alasan keputusan / tindakan administratif (wajib)</label>
-                <input
-                  className="adm-input"
-                  value={reason}
-                  onChange={e => setReason(e.target.value)}
-                  maxLength={500}
-                  placeholder="Tuliskan alasan yang jelas dan objektif…"
-                />
-                <div className="adm-row" style={{ marginTop: 6 }}>
-                  {selected.status === 'PENDING_APPROVAL' && (
-                    <>
-                      <button type="button" className="adm-btn is-primary" disabled={busy || !reason.trim()} onClick={() => doReview('approve')}>
-                        Setujui akun
+            <div className="adm-field">
+              <label>Alasan keputusan / tindakan administratif (wajib)</label>
+              <input
+                className="adm-input"
+                value={reason}
+                onChange={e => setReason(e.target.value)}
+                maxLength={500}
+                placeholder="Tuliskan alasan yang jelas dan objektif…"
+              />
+              <div className="adm-row" style={{ marginTop: 6 }}>
+                {(selected.status === 'PENDING_APPROVAL' || selected.status === 'PENDING_OTP' || selected.status === 'NEEDS_REVISION') && (
+                  <>
+                    <button type="button" className="adm-btn is-primary" disabled={busy || !reason.trim()} onClick={() => doReview('approve')}>
+                      Setujui akun
+                    </button>
+                    {selected.status !== 'NEEDS_REVISION' && (
+                      <button type="button" className="adm-btn is-secondary" disabled={busy || !reason.trim()} onClick={() => doReview('request_revision')}>
+                        Minta perbaikan
                       </button>
-                      <button type="button" className="adm-btn is-danger" disabled={busy || !reason.trim()} onClick={() => doReview('reject')}>
-                        Tolak pendaftaran
-                      </button>
-                    </>
-                  )}
+                    )}
+                    <button type="button" className="adm-btn is-danger" disabled={busy || !reason.trim()} onClick={() => doReview('reject')}>
+                      Tolak pendaftaran
+                    </button>
+                  </>
+                )}
                   {selected.status === 'ACTIVE' && (
                     <>
                       <button type="button" className="adm-btn is-secondary" disabled={busy || !reason.trim()} onClick={() => doAction('warn')}>
@@ -1389,14 +1516,13 @@ export function AdminUsersSection({
                       </button>
                     </>
                   )}
-                  {(selected.status === 'SUSPENDED' || selected.status === 'REJECTED') && (
-                    <button type="button" className="adm-btn is-primary" disabled={busy || !reason.trim()} onClick={() => doAction('reactivate')}>
-                      Aktifkan kembali
-                    </button>
-                  )}
-                </div>
+                {(selected.status === 'SUSPENDED' || selected.status === 'REJECTED') && (
+                  <button type="button" className="adm-btn is-primary" disabled={busy || !reason.trim()} onClick={() => doAction('reactivate')}>
+                    Aktifkan kembali
+                  </button>
+                )}
               </div>
-            )}
+            </div>
 
             {selected.role === 'staff' && selected.status === 'ACTIVE' && facultyServices.length > 0 && (
               <form onSubmit={doAssignService} className="adm-field">
@@ -1423,6 +1549,8 @@ export function AdminUsersSection({
           totalItems={filtered.length}
           onPage={setPage}
         />
+        </>
+        )}
       </section>
     </>
   )
