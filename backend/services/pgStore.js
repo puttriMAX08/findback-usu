@@ -109,6 +109,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       grantsRes,
       auditLogsRes,
       settingsRes,
+      caseMessagesRes,
     ] = await Promise.all([
       db.query(`
         SELECT id, name, email, nim, password_hash, role, active, status,
@@ -155,6 +156,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       db.query('SELECT id, admin_id, report_id, claim_id, case_type, reason, granted_at, expires_at, revoked_at, revoked_reason FROM chat_access_grants ORDER BY granted_at DESC LIMIT 200'),
       db.query('SELECT id, actor_id, actor_role, action, target_type, target_id, reason, outcome, metadata, created_at FROM audit_logs ORDER BY id DESC LIMIT 200'),
       db.query('SELECT key, value FROM system_settings'),
+      db.query('SELECT id, report_id, party_id, claim_id, sender_id, sender_role, sender_name, kind, message, attachment_ref, deadline_at, request_status, reply_to_id, read_by_admin, read_by_user, created_at FROM case_messages ORDER BY created_at ASC, id ASC').catch(() => ({ rows: [] })),
     ])
 
     const accounts = new Map(
@@ -431,12 +433,31 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     }))
 
     const systemSettings = Object.fromEntries(settingsRes.rows.map(row => [row.key, row.value]))
+    const caseMessages = caseMessagesRes.rows.map(row => ({
+      id: row.id,
+      reportId: row.report_id,
+      partyId: row.party_id,
+      claimId: row.claim_id || null,
+      senderId: row.sender_id,
+      senderRole: row.sender_role,
+      senderName: row.sender_name,
+      kind: row.kind,
+      text: row.message || '',
+      attachment: row.attachment_ref || null,
+      deadlineAt: row.deadline_at ? new Date(row.deadline_at).getTime() : null,
+      requestStatus: row.request_status || null,
+      replyToId: row.reply_to_id || null,
+      readByAdmin: Boolean(row.read_by_admin),
+      readByUser: Boolean(row.read_by_user),
+      time: formatWib(row.created_at),
+      createdAt: new Date(row.created_at).getTime(),
+    }))
 
     return {
       accounts, serviceMap, items, notices, directChats, duplicateSignals,
       identityDisputes, notificationPrefs, facultyServices, accountWarnings,
       chatAccessGrants, auditLogs, systemSettings, dismissedMatches,
-      dataChangeRequests, recoveryRequests,
+      dataChangeRequests, recoveryRequests, caseMessages,
     }
   }
 
@@ -1712,6 +1733,88 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         return
       }
 
+      if (action === 'mediation-decision') {
+        allow(u.role === 'admin')
+        check(i.type === 'temuan' && !i.returned && !i.cancelled, 'Kasus mediasi hanya berlaku untuk barang temuan yang belum dikembalikan.')
+        check(i.arbitration || i.claims.some(cl => cl.appeal) || i.handoverHeld, 'Laporan ini tidak sedang dalam kasus mediasi atau keberatan aktif.')
+        check(!i.claims.some(cl => cl.pickup), 'Serah terima sudah dimulai; batalkan persetujuan terlebih dahulu jika diperlukan.')
+        const outcome = field(b.outcome, 'pilihan keputusan mediasi', 30)
+        check(['approve_one', 'reject_all', 'continue_review'].includes(outcome), 'Pilihan keputusan harus approve_one, reject_all, atau continue_review.', 400)
+        const pending = i.claims.filter(cl => cl.state === 'Menunggu')
+        if (outcome === 'continue_review') {
+          const summaryNote = field(b.summaryNote || b.reason, 'catatan lanjutan pemeriksaan', 500)
+          await client.query('UPDATE reports SET in_arbitration = true WHERE id = $1', [i.id])
+          await addLog(client, i.id, 'Admin melanjutkan pemeriksaan mediasi')
+          await addAudit(client, u, 'mediation_continue_review', 'report', i.id, summaryNote, 'success', { pendingCount: pending.length })
+          return
+        }
+        check(pending.length > 0, 'Tidak ada klaim berstatus Menunggu yang dapat diputuskan.')
+        const decisions = b.decisions && typeof b.decisions === 'object' ? b.decisions : {}
+        const parsedReasons = new Map()
+        for (const cl of pending) {
+          const entry = decisions[cl.id]
+          check(entry, 'Lengkapi keputusan dan alasan untuk seluruh klaim yang masih menunggu.')
+          if (entry.version !== undefined) check(Number(entry.version) === cl.version, 'Kasus berubah (ada pembaruan atau klaim baru). Muat ulang dan tinjau kembali sebelum memublikasikan keputusan.')
+          parsedReasons.set(cl.id, field(entry.reason, 'alasan keputusan klaim', 1000))
+        }
+        const nowStr = formatWib(new Date())
+        if (outcome === 'approve_one') {
+          const selectedId = field(b.selectedClaimId, 'klaim terpilih', 80)
+          const selectedClaim = pending.find(cl => cl.id === selectedId)
+          check(selectedClaim, 'Klaim terpilih tidak ditemukan atau tidak lagi berstatus Menunggu.')
+          check(!i.claims.some(cl => cl.state === 'Disetujui' && cl.id !== selectedId), 'Sudah terdapat klaim lain yang berstatus Disetujui.')
+          const settings = resolveSettings(state.systemSettings)
+          const hasCompetitors = i.claims.some(cl => cl.id !== selectedId && cl.state !== 'Dibatalkan')
+          const appealUntil = hasCompetitors ? new Date(Date.now() + settings.appealWindowMinutes * 60_000) : null
+          for (const cl of pending) {
+            const r = parsedReasons.get(cl.id)
+            const isSelected = cl.id === selectedId
+            const nextState = isSelected ? 'Disetujui' : 'Ditolak'
+            const nextNotes = [...(cl.mediationNotes || []), { id: randomUUID(), by: 'Admin', adminName: u.name, text: `${nextState} (Mediasi) — ${r}`, time: nowStr }]
+            await client.query(
+              `UPDATE claims SET version = version + 1, state = $2, decision_reason = $3, appeal_until = $4, decided_by = $5, mediation_notes = $6::jsonb WHERE id = $1`,
+              [cl.id, nextState, r, isSelected ? appealUntil : null, u.id, JSON.stringify(nextNotes)],
+            )
+            await addNotice(
+              client,
+              cl.actor,
+              i.id,
+              isSelected
+                ? (hasCompetitors ? 'Klaim Anda disetujui sementara melalui mediasi. Menunggu masa keberatan selesai.' : 'Klaim Anda disetujui melalui mediasi. Lanjutkan ke serah terima.')
+                : 'Klaim Anda ditolak dalam keputusan mediasi. Lihat alasan pada detail klaim.',
+              null,
+              { internalPath: `/klaim/${i.id}/chat?klaim=${cl.id}` },
+            )
+          }
+          if (i.custodian) {
+            await addNotice(client, i.custodian, i.id, 'Keputusan mediasi telah dipublikasikan. Pantau status serah terima pada detail barang.')
+          }
+          await addLog(client, i.id, 'Admin memublikasikan keputusan mediasi (satu klaim disetujui sementara)')
+          await addAudit(client, u, 'mediation_decision_approve_one', 'report', i.id, parsedReasons.get(selectedId), 'success', { selectedClaimId: selectedId, rejectedCount: pending.length - 1 })
+          return
+        }
+        // outcome === 'reject_all'
+        for (const cl of pending) {
+          const r = parsedReasons.get(cl.id)
+          const nextNotes = [...(cl.mediationNotes || []), { id: randomUUID(), by: 'Admin', adminName: u.name, text: `Ditolak (Mediasi) — ${r}`, time: nowStr }]
+          await client.query(
+            `UPDATE claims SET version = version + 1, state = 'Ditolak', decision_reason = $2, appeal_until = NULL, decided_by = $3, mediation_notes = $4::jsonb WHERE id = $1`,
+            [cl.id, r, u.id, JSON.stringify(nextNotes)],
+          )
+          await addNotice(client, cl.actor, i.id, 'Klaim Anda ditolak dalam keputusan mediasi. Lihat alasan pada detail klaim.', null, { internalPath: `/klaim/${i.id}/chat?klaim=${cl.id}` })
+        }
+        if (!i.handoverHeld) {
+          await client.query('UPDATE reports SET in_arbitration = false WHERE id = $1', [i.id])
+        }
+        if (i.custodian) {
+          await addNotice(client, i.custodian, i.id, 'Seluruh klaim pada mediasi ditolak oleh Admin.')
+        }
+        await addLog(client, i.id, 'Admin menolak seluruh klaim melalui keputusan mediasi')
+        await addAudit(client, u, 'mediation_decision_reject_all', 'report', i.id, b.summaryNote || 'Seluruh klaim ditolak', 'success', { rejectedCount: pending.length })
+        await revokeGrantsForReport(client, i.id, 'Seluruh klaim ditolak dalam keputusan mediasi')
+        return
+      }
+
       if (action === 'reject-all-claims') {
         allow(u.role === 'admin' && i.arbitration)
         const reason = field(b.reason, 'alasan penolakan seluruh klaim', 500)
@@ -1971,7 +2074,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         check(c.state === 'Menunggu', 'Keputusan sudah berubah.')
         check(b.version === c.version, 'Berkas klaim berubah. Baca bukti dan pesan terbaru dahulu.')
         if (action === 'approve') {
-          check(!i.claims.some(other => other !== c && other.state !== 'Ditolak'), 'Tinjau dan beri alasan pada setiap klaim pesaing sebelum menyetujui satu pemilik.')
+          check(!i.claims.some(other => other !== c && other.state !== 'Ditolak' && other.state !== 'Dibatalkan'), 'Tinjau dan beri alasan pada setiap klaim pesaing sebelum menyetujui satu pemilik.')
         }
         const reason = field(b.reason, 'alasan keputusan')
         const nextState = action === 'approve' ? 'Disetujui' : 'Ditolak'
@@ -2557,6 +2660,101 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     return { settings: resolveSettings(Object.fromEntries(rows.rows.map(r => [r.key, r.value]))) }
   }
 
+  async function sendCaseMessage(u, reportId, b = {}) {
+    allow(Boolean(u) && isAccountActive(u) && !u.restricted)
+    const id = Number(reportId)
+    check(Number.isInteger(id), 'ID laporan tidak valid.', 400)
+    const text = b.text ? field(b.text, 'pesan komunikasi kasus', 1000) : ''
+    const attachment = image(b.attachment) || null
+    check(text || attachment, 'Tulis pesan atau lampirkan foto pendukung.', 400)
+
+    return withTransaction(async client => {
+      const state = await loadState(client)
+      const item = state.items.find(entry => entry.id === id && !entry.archived && !entry.cancelled)
+      check(item, 'Laporan terkait kasus tidak ditemukan.', 404)
+      const isParticipant = accId => item.author === accId || item.custodian === accId || item.claims.some(cl => cl.actor === accId)
+
+      if (u.role === 'admin') {
+        const partyId = field(b.partyId, 'pihak penerima', 80)
+        check(isParticipant(partyId), 'Pihak penerima tidak terkait dengan laporan/kasus ini.', 403)
+        const kind = ['admin_request', 'admin_message', 'internal_note'].includes(b.kind) ? b.kind : 'admin_message'
+        const deadlineHours = kind === 'admin_request' && b.deadlineHours ? Math.max(1, Math.min(168, Number(b.deadlineHours) || 24)) : null
+        const deadlineAt = deadlineHours ? new Date(Date.now() + deadlineHours * 3_600_000) : null
+        const claimMatch = item.claims.find(cl => cl.actor === partyId)
+        const msgId = randomUUID()
+        const reqStatus = kind === 'admin_request' ? 'WAITING' : null
+        await client.query(
+          `INSERT INTO case_messages (id, report_id, party_id, claim_id, sender_id, sender_role, sender_name, kind, message, attachment_ref, deadline_at, request_status, read_by_admin, read_by_user)
+           VALUES ($1,$2,$3,$4,$5,'admin',$6,$7,$8,$9,$10,$11,true,$12)`,
+          [msgId, item.id, partyId, b.claimId || claimMatch?.id || null, u.id, u.name, kind, text, attachment, deadlineAt, reqStatus, kind === 'internal_note'],
+        )
+        if (kind !== 'internal_note') {
+          const noticeText = kind === 'admin_request'
+            ? `Admin meminta keterangan tambahan terkait ${item.name}. Klik untuk menanggapi.`
+            : `Admin mengirim pesan resmi terkait kasus ${item.name}.`
+          await addNotice(client, partyId, item.id, noticeText, null, { internalPath: `/chat?kasus=${item.id}` })
+        }
+        await addAudit(client, u, `case_${kind}`, 'report', item.id, text.slice(0, 200), 'success', { partyId, kind })
+        return { id: msgId, kind, requestStatus: reqStatus }
+      }
+
+      allow(personal(u))
+      check(isParticipant(u.id), 'Anda tidak memiliki akses pada komunikasi kasus ini.', 403)
+      const hasCaseContext = Boolean(
+        item.arbitration || item.handoverHeld || item.claims.some(cl => cl.appeal) ||
+        item.complaints.length > 0 ||
+        state.caseMessages.some(m => m.reportId === item.id && m.partyId === u.id && m.kind !== 'internal_note'),
+      )
+      check(hasCaseContext, 'Belum ada kasus aktif atau permintaan keterangan Admin pada laporan ini.', 400)
+
+      const openReq = b.replyToId
+        ? state.caseMessages.find(m => m.id === b.replyToId && m.reportId === item.id && m.partyId === u.id && m.kind === 'admin_request')
+        : [...state.caseMessages].reverse().find(m => m.reportId === item.id && m.partyId === u.id && m.kind === 'admin_request' && m.requestStatus === 'WAITING')
+
+      const claimMatch = item.claims.find(cl => cl.actor === u.id)
+      const msgId = randomUUID()
+      await client.query(
+        `INSERT INTO case_messages (id, report_id, party_id, claim_id, sender_id, sender_role, sender_name, kind, message, attachment_ref, reply_to_id, read_by_admin, read_by_user)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'user_reply',$8,$9,$10,false,true)`,
+        [msgId, item.id, u.id, claimMatch?.id || null, u.id, u.role, u.name, text, attachment, openReq?.id || null],
+      )
+      if (openReq && openReq.requestStatus === 'WAITING') {
+        await client.query(`UPDATE case_messages SET request_status = 'ANSWERED' WHERE id = $1`, [openReq.id])
+      }
+      await addNotice(client, 'admin', item.id, `${u.name} mengirim tanggapan pada komunikasi kasus ${item.name}.`, null, { internalPath: '/admin' })
+      return { id: msgId, replyToId: openReq?.id || null }
+    })
+  }
+
+  async function updateCaseRequestStatus(u, reportId, messageId, b = {}) {
+    requireAdmin(u)
+    const id = Number(reportId)
+    const nextStatus = field(b.status, 'status permintaan', 20).toUpperCase()
+    check(['REVIEWED', 'CANCELLED', 'WAITING'].includes(nextStatus), 'Status permintaan tidak valid.', 400)
+    const res = await pool.query(
+      `UPDATE case_messages SET request_status = $3 WHERE id = $1 AND report_id = $2 AND kind = 'admin_request' RETURNING id, party_id`,
+      [messageId, id, nextStatus],
+    )
+    check(res.rowCount > 0, 'Permintaan keterangan tidak ditemukan.', 404)
+    await addAudit(pool, u, 'case_request_status', 'report', id, `Status permintaan diubah menjadi ${nextStatus}`, 'success', { messageId, partyId: res.rows[0].party_id })
+    return { id: messageId, requestStatus: nextStatus }
+  }
+
+  async function readCaseMessages(u, reportId, b = {}) {
+    allow(Boolean(u) && isAccountActive(u))
+    const id = Number(reportId)
+    if (u.role === 'admin') {
+      if (b.partyId) {
+        await pool.query('UPDATE case_messages SET read_by_admin = true WHERE report_id = $1 AND party_id = $2', [id, String(b.partyId)])
+      } else {
+        await pool.query('UPDATE case_messages SET read_by_admin = true WHERE report_id = $1', [id])
+      }
+      return { ok: true }
+    }
+    await pool.query(`UPDATE case_messages SET read_by_user = true WHERE report_id = $1 AND party_id = $2 AND kind <> 'internal_note'`, [id, u.id])
+    return { ok: true }
+  }
+
   async function dismissMatch(u, { lostId, foundId } = {}) {
     check(personal(u), 'Aksi khusus pengguna terverifikasi.', 403)
     const lid = Number(lostId)
@@ -2630,6 +2828,9 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     messageImage,
     sendDirectMessage,
     readDirectChat,
+    sendCaseMessage,
+    updateCaseRequestStatus,
+    readCaseMessages,
     dismissMatch,
     restoreMatch,
     close: () => pool.end(),

@@ -90,6 +90,7 @@ export function useBackend() {
     registrations: data?.registrations || [],
     identityDisputes: data?.identityDisputes || [],
     directChats: data?.directChats || [],
+    caseThreads: data?.caseThreads || [],
     chatUnread: data?.chatUnread || 0,
     unreadNotices: data?.unreadNotices || 0,
     notificationPrefs: data?.notificationPrefs || [],
@@ -129,5 +130,8 @@ export function useBackend() {
     readDirectChat: (peerId, itemId) => request('/chats/' + peerId + '/read', { method: 'POST', body: { itemId } }).then(() => refresh()).catch(() => {}),
     dismissMatch: (lostId, foundId) => mutate(() => request('/matches/dismiss', { method: 'POST', body: { lostId, foundId } })),
     restoreMatch: (lostId, foundId) => mutate(() => request('/matches/restore', { method: 'POST', body: { lostId, foundId } })),
+    sendCaseMessage: (reportId, body) => mutate(() => request('/cases/' + reportId + '/messages', { method: 'POST', body })),
+    updateCaseRequestStatus: (reportId, messageId, body) => mutate(() => request('/cases/' + reportId + '/requests/' + messageId + '/status', { method: 'POST', body })),
+    readCaseMessages: (reportId, body = {}) => request('/cases/' + reportId + '/read', { method: 'POST', body }).then(() => refresh()).catch(() => {}),
   }
 }

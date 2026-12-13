@@ -23,6 +23,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   if (!state.dataChangeRequests) state.dataChangeRequests = []
   if (!state.recoveryRequests) state.recoveryRequests = []
   if (!state.dismissedMatches) state.dismissedMatches = new Set()
+  if (!state.caseMessages) state.caseMessages = []
   if (!state.waOutbox) state.waOutbox = []
   if (!state.notificationPrefs) state.notificationPrefs = new Map()
   if (!state.facultyServices) {
@@ -275,6 +276,81 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       record(i,'Admin mencabut penahanan serah terima')
       for(const recipient of new Set([i.custodian, ...i.claims.map(cl=>cl.actor)])) notify(recipient,i,'Penahanan serah terima dicabut oleh admin.')
       audit(u,'handover_released','report',i.id,reason,'success')
+      return
+    }
+    if(action==='mediation-decision'){
+      allow(u.role==='admin')
+      check(i.type==='temuan' && !i.returned && !i.cancelled,'Kasus mediasi hanya berlaku untuk barang temuan yang belum dikembalikan.')
+      check(i.arbitration || i.claims.some(cl=>cl.appeal) || i.handoverHeld,'Laporan ini tidak sedang dalam kasus mediasi atau keberatan aktif.')
+      check(!i.claims.some(cl=>cl.pickup),'Serah terima sudah dimulai; batalkan persetujuan terlebih dahulu jika diperlukan.')
+      const outcome=field(b.outcome,'pilihan keputusan mediasi',30)
+      check(['approve_one','reject_all','continue_review'].includes(outcome),'Pilihan keputusan harus approve_one, reject_all, atau continue_review.',400)
+      const pending=i.claims.filter(cl=>cl.state==='Menunggu')
+      if(outcome==='continue_review'){
+        const summaryNote=field(b.summaryNote || b.reason,'catatan lanjutan pemeriksaan',500)
+        i.arbitration=true
+        record(i,'Admin melanjutkan pemeriksaan mediasi')
+        audit(u,'mediation_continue_review','report',i.id,summaryNote,'success',{pendingCount:pending.length})
+        return
+      }
+      check(pending.length>0,'Tidak ada klaim berstatus Menunggu yang dapat diputuskan.')
+      const decisions=b.decisions && typeof b.decisions==='object' ? b.decisions : {}
+      const parsedReasons=new Map()
+      for(const cl of pending){
+        const entry=decisions[cl.id]
+        check(entry,'Lengkapi keputusan dan alasan untuk seluruh klaim yang masih menunggu.')
+        if(entry.version!==undefined) check(Number(entry.version)===cl.version,'Kasus berubah (ada pembaruan atau klaim baru). Muat ulang dan tinjau kembali sebelum memublikasikan keputusan.')
+        parsedReasons.set(cl.id, field(entry.reason,`alasan keputusan klaim`,1000))
+      }
+      if(outcome==='approve_one'){
+        const selectedId=field(b.selectedClaimId,'klaim terpilih',80)
+        const selectedClaim=pending.find(cl=>cl.id===selectedId)
+        check(selectedClaim,'Klaim terpilih tidak ditemukan atau tidak lagi berstatus Menunggu.')
+        check(!i.claims.some(cl=>cl.state==='Disetujui' && cl.id!==selectedId),'Sudah terdapat klaim lain yang berstatus Disetujui.')
+        const appealWindowMs=currentSettings().appealWindowMinutes * 60_000
+        const hasCompetitors=i.claims.some(cl=>cl.id!==selectedId && cl.state!=='Dibatalkan')
+        const nowTs=timestamp()
+        for(const cl of pending){
+          const r=parsedReasons.get(cl.id)
+          cl.version++
+          cl.decidedBy=u.id
+          cl.reason=r
+          cl.mediationNotes=cl.mediationNotes || []
+          if(cl.id===selectedId){
+            cl.state='Disetujui'
+            cl.waitUntil=hasCompetitors ? Date.now()+appealWindowMs : 0
+            cl.mediationNotes.push({id:randomUUID(),by:'Admin',adminName:u.name,text:'Disetujui (Mediasi) — '+r,time:nowTs})
+            notify(cl.actor,i,hasCompetitors ? 'Klaim Anda disetujui sementara melalui mediasi. Menunggu masa keberatan selesai.' : 'Klaim Anda disetujui melalui mediasi. Lanjutkan ke serah terima.',null,`/klaim/${i.id}/chat?klaim=${cl.id}`)
+          } else {
+            cl.state='Ditolak'
+            cl.waitUntil=0
+            cl.mediationNotes.push({id:randomUUID(),by:'Admin',adminName:u.name,text:'Ditolak (Mediasi) — '+r,time:nowTs})
+            notify(cl.actor,i,'Klaim Anda ditolak dalam keputusan mediasi. Lihat alasan pada detail klaim.',null,`/klaim/${i.id}/chat?klaim=${cl.id}`)
+          }
+        }
+        if(i.custodian) notify(i.custodian,i,'Keputusan mediasi telah dipublikasikan. Pantau status serah terima pada detail barang.',null,`/barang/${i.id}`)
+        record(i,'Admin memublikasikan keputusan mediasi (satu klaim disetujui sementara)')
+        audit(u,'mediation_decision_approve_one','report',i.id,parsedReasons.get(selectedId),'success',{selectedClaimId:selectedId,rejectedCount:pending.length-1})
+        return
+      }
+      // outcome === 'reject_all'
+      const nowTs=timestamp()
+      for(const cl of pending){
+        const r=parsedReasons.get(cl.id)
+        cl.version++
+        cl.state='Ditolak'
+        cl.reason=r
+        cl.waitUntil=0
+        cl.decidedBy=u.id
+        cl.mediationNotes=cl.mediationNotes || []
+        cl.mediationNotes.push({id:randomUUID(),by:'Admin',adminName:u.name,text:'Ditolak (Mediasi) — '+r,time:nowTs})
+        notify(cl.actor,i,'Klaim Anda ditolak dalam keputusan mediasi. Lihat alasan pada detail klaim.',null,`/klaim/${i.id}/chat?klaim=${cl.id}`)
+      }
+      if(!i.handoverHeld) i.arbitration=false
+      if(i.custodian) notify(i.custodian,i,'Seluruh klaim pada mediasi ditolak oleh Admin.',null,`/barang/${i.id}`)
+      record(i,'Admin menolak seluruh klaim melalui keputusan mediasi')
+      audit(u,'mediation_decision_reject_all','report',i.id,b.summaryNote || 'Seluruh klaim ditolak','success',{rejectedCount:pending.length})
+      revokeGrantsForReport(i.id,'Seluruh klaim ditolak dalam keputusan mediasi')
       return
     }
     if(action==='reject-all-claims'){
@@ -851,6 +927,127 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     return { settings: currentSettings() }
   }
 
+  function isCaseParticipant(item, accountId) {
+    if (!item || !accountId) return false
+    return item.author === accountId || item.custodian === accountId || item.claims.some(cl => cl.actor === accountId)
+  }
+
+  function sendCaseMessage(u, reportId, b = {}) {
+    allow(Boolean(u) && isAccountActive(u) && !u.restricted)
+    const id = Number(reportId)
+    const item = items.find(entry => entry.id === id && !entry.archived && !entry.cancelled)
+    check(item, 'Laporan terkait kasus tidak ditemukan.', 404)
+    const text = b.text ? field(b.text, 'pesan komunikasi kasus', 1000) : ''
+    const attachment = image(b.attachment) || null
+    check(text || attachment, 'Tulis pesan atau lampirkan foto pendukung.', 400)
+
+    if (u.role === 'admin') {
+      const partyId = field(b.partyId, 'pihak penerima', 80)
+      check(isCaseParticipant(item, partyId), 'Pihak penerima tidak terkait dengan laporan/kasus ini.', 403)
+      const kind = ['admin_request', 'admin_message', 'internal_note'].includes(b.kind) ? b.kind : 'admin_message'
+      const deadlineHours = kind === 'admin_request' && b.deadlineHours ? Math.max(1, Math.min(168, Number(b.deadlineHours) || 24)) : null
+      const deadlineAt = deadlineHours ? Date.now() + deadlineHours * 3_600_000 : null
+      const claimMatch = item.claims.find(cl => cl.actor === partyId)
+      const msg = {
+        id: randomUUID(),
+        reportId: item.id,
+        partyId,
+        claimId: b.claimId || claimMatch?.id || null,
+        senderId: u.id,
+        senderRole: 'admin',
+        senderName: u.name,
+        kind,
+        text,
+        attachment,
+        deadlineAt,
+        requestStatus: kind === 'admin_request' ? 'WAITING' : null,
+        replyToId: null,
+        readByAdmin: true,
+        readByUser: kind === 'internal_note',
+        time: timestamp(),
+        createdAt: Date.now(),
+      }
+      state.caseMessages.push(msg)
+      if (kind !== 'internal_note') {
+        const noticeText = kind === 'admin_request'
+          ? `Admin meminta keterangan tambahan terkait ${item.name}. Klik untuk menanggapi.`
+          : `Admin mengirim pesan resmi terkait kasus ${item.name}.`
+        notify(partyId, item, noticeText, null, `/chat?kasus=${item.id}`)
+      }
+      audit(u, `case_${kind}`, 'report', item.id, text.slice(0, 200), 'success', { partyId, kind })
+      return { id: msg.id, kind: msg.kind, requestStatus: msg.requestStatus }
+    }
+
+    // User / Staff replying in their OWN private case thread
+    allow(personal(u))
+    check(isCaseParticipant(item, u.id), 'Anda tidak memiliki akses pada komunikasi kasus ini.', 403)
+    const hasCaseContext = Boolean(
+      item.arbitration || item.handoverHeld || item.claims.some(cl => cl.appeal) ||
+      item.complaints.length > 0 ||
+      state.caseMessages.some(m => m.reportId === item.id && m.partyId === u.id && m.kind !== 'internal_note'),
+    )
+    check(hasCaseContext, 'Belum ada kasus aktif atau permintaan keterangan Admin pada laporan ini.', 400)
+
+    const openReq = b.replyToId
+      ? state.caseMessages.find(m => m.id === b.replyToId && m.reportId === item.id && m.partyId === u.id && m.kind === 'admin_request')
+      : [...state.caseMessages].reverse().find(m => m.reportId === item.id && m.partyId === u.id && m.kind === 'admin_request' && m.requestStatus === 'WAITING')
+
+    const claimMatch = item.claims.find(cl => cl.actor === u.id)
+    const msg = {
+      id: randomUUID(),
+      reportId: item.id,
+      partyId: u.id,
+      claimId: claimMatch?.id || null,
+      senderId: u.id,
+      senderRole: u.role,
+      senderName: u.name,
+      kind: 'user_reply',
+      text,
+      attachment,
+      deadlineAt: null,
+      requestStatus: null,
+      replyToId: openReq?.id || null,
+      readByAdmin: false,
+      readByUser: true,
+      time: timestamp(),
+      createdAt: Date.now(),
+    }
+    state.caseMessages.push(msg)
+    if (openReq && openReq.requestStatus === 'WAITING') {
+      openReq.requestStatus = 'ANSWERED'
+    }
+    notify('admin', item, `${u.name} mengirim tanggapan pada komunikasi kasus ${item.name}.`, null, '/admin')
+    return { id: msg.id, replyToId: msg.replyToId }
+  }
+
+  function updateCaseRequestStatus(u, reportId, messageId, b = {}) {
+    requireAdmin(u)
+    const id = Number(reportId)
+    const msg = state.caseMessages.find(m => m.id === messageId && m.reportId === id && m.kind === 'admin_request')
+    check(msg, 'Permintaan keterangan tidak ditemukan.', 404)
+    const nextStatus = field(b.status, 'status permintaan', 20).toUpperCase()
+    check(['REVIEWED', 'CANCELLED', 'WAITING'].includes(nextStatus), 'Status permintaan tidak valid.', 400)
+    msg.requestStatus = nextStatus
+    audit(u, 'case_request_status', 'report', id, `Status permintaan diubah menjadi ${nextStatus}`, 'success', { messageId, partyId: msg.partyId })
+    return { id: msg.id, requestStatus: msg.requestStatus }
+  }
+
+  function readCaseMessages(u, reportId, b = {}) {
+    allow(Boolean(u) && isAccountActive(u))
+    const id = Number(reportId)
+    if (u.role === 'admin') {
+      const partyId = b.partyId ? String(b.partyId) : null
+      for (const m of state.caseMessages) {
+        if (m.reportId === id && (!partyId || m.partyId === partyId)) m.readByAdmin = true
+      }
+      return { ok: true }
+    }
+    for (const m of state.caseMessages) {
+      if (m.reportId === id && m.partyId === u.id && m.kind !== 'internal_note') m.readByUser = true
+    }
+    return { ok: true }
+  }
+
   function dismissMatch(u, b = {}) {
     allow(personal(u) && isAccountActive(u))
     const lostId = Number(b.lostId), foundId = Number(b.foundId)
@@ -877,6 +1074,9 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     ...accountSvc,
     dismissMatch,
     restoreMatch,
+    sendCaseMessage,
+    updateCaseRequestStatus,
+    readCaseMessages,
     reviewRegistration(u, id, b) {
       const res = accountSvc.reviewRegistration(u, id, b)
       audit(u, `registration_${b.decision}`, 'account', id, b.reason, 'success', { status: res.status, role: res.role })

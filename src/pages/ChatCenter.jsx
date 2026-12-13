@@ -85,21 +85,26 @@ export default function ChatCenter({
   role,
   items = [],
   directChats = [],
+  caseThreads = [],
   chatUnread = 0,
   sendDirectMessage,
   readDirectChat,
   sendClaimMessage,
+  sendCaseMessage,
+  readCaseMessages,
   act,
 }) {
   const [params, setParams] = useSearchParams()
   const queryPeer = params.get('akun') || ''
   const queryClaim = params.get('klaim') || ''
+  const queryCase = Number(params.get('kasus')) || 0
   const queryItem = Number(params.get('barang')) || 0
 
-  const [filter, setFilter] = useState('all') // all | unread | report | claim
+  const [filter, setFilter] = useState('all') // all | unread | report | claim | case
   const [search, setSearch] = useState('')
-  const [mobileRoomOpen, setMobileRoomOpen] = useState(() => Boolean((queryPeer && queryItem) || (queryClaim && queryItem)))
+  const [mobileRoomOpen, setMobileRoomOpen] = useState(() => Boolean(queryCase || (queryPeer && queryItem) || (queryClaim && queryItem)))
   const [activeKey, setActiveKey] = useState(() => {
+    if (queryCase) return `case:${queryCase}`
     if (queryClaim && queryItem) return `claim:${queryItem}:${queryClaim}`
     if (queryPeer && queryItem) return `report:${queryItem}:${queryPeer}`
     return ''
@@ -215,10 +220,34 @@ export default function ChatCenter({
     }
   }
 
-  unifiedThreads.sort((a, b) => (b.unread - a.unread) || (b.messages.length - a.messages.length))
+  // Add Admin Case Communication threads (Komunikasi Kasus)
+  for (const ct of caseThreads) {
+    const item = itemMap.get(ct.reportId) || null
+    const key = `case:${ct.reportId}`
+    const last = (ct.messages || []).at(-1)
+    unifiedThreads.push({
+      key,
+      kind: 'case',
+      itemId: ct.reportId,
+      item,
+      caseThread: ct,
+      peer: { id: `admin:${ct.reportId}`, name: 'Admin FindBack', role: 'admin' },
+      unread: ct.unread || 0,
+      openRequests: ct.openRequests || 0,
+      messages: (ct.messages || []).map(m => ({ ...m, _source: 'case' })),
+      lastTime: last?.time || '',
+      lastPreview: last ? `${last.mine ? 'Anda: ' : 'Admin: '}${last.text || 'Mengirim lampiran'}` : 'Komunikasi Kasus Resmi',
+      statusLabel: ct.openRequests > 0 ? `${ct.openRequests} permintaan keterangan` : (item?.status || 'Pemeriksaan Kasus'),
+    })
+  }
+
+  unifiedThreads.sort((a, b) => (b.unread - a.unread) || ((b.openRequests || 0) - (a.openRequests || 0)) || (b.messages.length - a.messages.length))
 
   useEffect(() => {
-    if (queryClaim && queryItem) {
+    if (queryCase) {
+      setActiveKey(`case:${queryCase}`)
+      setMobileRoomOpen(true)
+    } else if (queryClaim && queryItem) {
       setActiveKey(`claim:${queryItem}:${queryClaim}`)
       setMobileRoomOpen(true)
     } else if (queryPeer && queryItem) {
@@ -226,7 +255,7 @@ export default function ChatCenter({
       setActiveKey(mergedKey || `report:${queryItem}:${queryPeer}`)
       setMobileRoomOpen(true)
     }
-  }, [queryPeer, queryClaim, queryItem])
+  }, [queryCase, queryPeer, queryClaim, queryItem])
 
   const activeThread = unifiedThreads.find(t => t.key === activeKey) || unifiedThreads[0] || null
 
@@ -234,6 +263,7 @@ export default function ChatCenter({
     if (filter === 'unread' && t.unread <= 0) return false
     if (filter === 'report' && t.kind !== 'report') return false
     if (filter === 'claim' && t.kind !== 'claim') return false
+    if (filter === 'case' && t.kind !== 'case') return false
     if (search.trim()) {
       const q = search.trim().toLowerCase()
       const hay = `${t.peer.name} ${t.item?.name || ''} ${t.statusLabel}`.toLowerCase()
@@ -248,7 +278,9 @@ export default function ChatCenter({
     const sig = `${activeThread.key}:${activeThread.messages.length}`
     if (markedRef.current === sig) return
     markedRef.current = sig
-    if (activeThread.kind === 'report') {
+    if (activeThread.kind === 'case') {
+      if (readCaseMessages) readCaseMessages(activeThread.itemId)
+    } else if (activeThread.kind === 'report') {
       readDirectChat(activeThread.peer.id, activeThread.itemId)
     } else if (activeThread.kind === 'claim' && !activeThread.claim.chatReadOnly) {
       if (activeThread.claim.unread > 0) act(activeThread.itemId, 'read-chat', { claim: activeThread.claim.id })
@@ -256,7 +288,7 @@ export default function ChatCenter({
         readDirectChat(activeThread.mergedDirectPeerId, activeThread.itemId)
       }
     }
-  }, [activeThread, readDirectChat, act])
+  }, [activeThread, readDirectChat, readCaseMessages, act])
 
   // Scroll to bottom when messages change
   useEffect(() => {
@@ -271,7 +303,9 @@ export default function ChatCenter({
     setSendError('')
     setAttachment(null)
     requestIdRef.current = null
-    if (thread.kind === 'report') {
+    if (thread.kind === 'case') {
+      setParams({ kasus: String(thread.itemId) }, { replace: true })
+    } else if (thread.kind === 'report') {
       setParams({ akun: thread.peer.id, barang: String(thread.itemId) }, { replace: true })
     } else {
       setParams({ klaim: thread.claim.id, barang: String(thread.itemId) }, { replace: true })
@@ -305,7 +339,11 @@ export default function ChatCenter({
     linkedItem.contactPeer &&
     linkedItem.contactPeer.id !== activeThread.peer.id,
   )
-  const isReadOnly = Boolean(isArchived || custodyTransferred || activeThread?.claim?.chatReadOnly)
+  const isReadOnly = Boolean(
+    activeThread?.kind === 'case'
+      ? false
+      : (isArchived || custodyTransferred || activeThread?.claim?.chatReadOnly),
+  )
 
   // Check if user already has a claim on this report when chatting on a report thread
   const myExistingClaim = activeThread?.kind === 'report' && linkedItem
@@ -320,7 +358,16 @@ export default function ChatCenter({
     setSending(true)
     setSendError('')
     try {
-      if (activeThread.kind === 'report') {
+      if (activeThread.kind === 'case') {
+        const ok = await sendCaseMessage(activeThread.itemId, {
+          text: text.trim() || undefined,
+          attachment: attachment?.dataUrl,
+        })
+        if (!ok) {
+          setSendError('Tanggapan gagal dikirim. Silakan coba lagi.')
+          return
+        }
+      } else if (activeThread.kind === 'report') {
         const ok = await sendDirectMessage(activeThread.peer.id, {
           text: text.trim() || undefined,
           attachment: attachment?.dataUrl,
@@ -375,6 +422,7 @@ export default function ChatCenter({
                 ['unread', 'Belum dibaca'],
                 ['report', 'Laporan'],
                 ['claim', 'Klaim'],
+                ['case', 'Kasus'],
               ].map(([id, label]) => (
                 <button
                   key={id}
@@ -405,8 +453,8 @@ export default function ChatCenter({
                       <span className="msg-thread-time">{thread.lastTime}</span>
                     </div>
                     <div className="msg-thread-item">
-                      <span className={`msg-kind-tag${thread.kind === 'claim' ? ' is-claim' : ''}`}>
-                        {thread.kind === 'claim' ? 'Klaim' : 'Laporan'}
+                      <span className={`msg-kind-tag${thread.kind === 'claim' || thread.kind === 'case' ? ' is-claim' : ''}`}>
+                        {thread.kind === 'case' ? 'Kasus' : thread.kind === 'claim' ? 'Klaim' : 'Laporan'}
                       </span>
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {thread.item?.name || `Laporan #${thread.itemId}`}
@@ -536,14 +584,21 @@ export default function ChatCenter({
                       </div>
                     )
                   }
+                  const isCaseMsg = m._source === 'case' || activeThread.kind === 'case'
                   const isReportMsg = m._source === 'report' || activeThread.kind === 'report'
-                  const isMine = isReportMsg
+                  const isMine = (isReportMsg || isCaseMsg)
                     ? Boolean(m.mine)
                     : Boolean((activeThread.claim.mine && m.by === 'Pengaju') || (linkedItem.holds && m.by === 'Penyimpan'))
                   return (
                     <div key={m.id || idx} className={`msg-bubble-row${isMine ? ' is-mine' : ''}`}>
                       <div className="msg-bubble">
-                        {isReportMsg && m.attachment && (
+                        {isCaseMsg && m.kind === 'admin_request' && (
+                          <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 4, opacity: 0.9 }}>
+                            Permintaan Keterangan Resmi Admin
+                            {m.requestStatus === 'ANSWERED' ? ' · Sudah dijawab' : m.requestStatus === 'REVIEWED' ? ' · Selesai diperiksa' : m.overdue ? ' · Melewati batas waktu' : ' · Menunggu tanggapan Anda'}
+                          </div>
+                        )}
+                        {(isReportMsg || isCaseMsg) && m.attachment && (
                           <button
                             type="button"
                             className="msg-bubble-img-btn"

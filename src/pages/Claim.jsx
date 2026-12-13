@@ -36,7 +36,7 @@ export function Claim({ items, act }) {
     <PhotoInput label="Foto bukti (privat, opsional)" preview={attachment} onChange={setAttachment}/><p className="note">Jika beberapa orang mengajukan klaim, admin akan membandingkan bukti masing-masing.</p><button className="btn">Kirim klaim</button></form>
 }
 
-export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
+export function Chat({ role, items, caseThreads = [], act, sendClaimMessage, grantChatAccess }) {
   const { id } = useParams(), [query] = useSearchParams(), item = items.find(i => i.id == id)
   const claim = item?.claims.find(c => c.id === query.get('klaim'))
   const [reason, setReason] = useState('')
@@ -62,6 +62,7 @@ export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
   if (!claim) return <p>Klaim tidak tersedia untuk akun ini. <Link to={'/barang/' + id}>Kembali ke barang</Link></p>
   const closed = item.status === 'Dikembalikan'
   const isAdmin = role === 'admin'
+  const myCaseThread = !isAdmin ? caseThreads.find(ct => ct.reportId === item.id) : null
   const linkedLostItem = claim.linkedLostId ? items.find(x => x.id === claim.linkedLostId) : null
   const myLostReports = items.filter(x => x.type === 'hilang' && x.owner === 'saya' && !x.returned && !x.cancelled && !x.inArchive)
   const canEditLink = !closed && claim.mine && claim.state === 'Menunggu' && !claim.pickup && (myLostReports.length > 0 || Boolean(claim.linkedLostId))
@@ -112,6 +113,24 @@ export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
     <div style={{ marginBottom: 14 }}>
       <TransactionHoldBanner item={item} />
     </div>
+
+    {myCaseThread && myCaseThread.messages?.length > 0 && (
+      <div className="note action-note" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div>
+          <strong>
+            {myCaseThread.openRequests > 0
+              ? `Admin FindBack meminta keterangan tambahan (${myCaseThread.openRequests} menunggu tanggapan)`
+              : 'Komunikasi Kasus Resmi dengan Admin FindBack'}
+          </strong>
+          <p style={{ margin: '4px 0 0', fontSize: 13 }}>
+            {myCaseThread.messages.at(-1)?.text || 'Buka komunikasi kasus untuk melihat pesan dan mengirim jawaban beserta lampiran.'}
+          </p>
+        </div>
+        <Link className="btn sm" to={`/chat?kasus=${item.id}`}>
+          {myCaseThread.openRequests > 0 ? 'Berikan Keterangan' : 'Buka Komunikasi Kasus'}
+        </Link>
+      </div>
+    )}
 
     {claim.claimSteps && (
       <div style={{ marginBottom: 16 }}>
