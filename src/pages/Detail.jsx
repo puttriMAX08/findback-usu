@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { MapPin, Calendar, Lock, Sparkles, X, RotateCcw } from 'lucide-react'
 import { ItemArt } from '../components/ItemCard'
 import ReportActions from '../components/ReportActions'
@@ -47,6 +47,7 @@ function StorageLocationForm({ id, locations, act }) {
 
 export default function Detail({ items, matches = [], dismissedMatches = [], dismissMatch, restoreMatch, role, act, staffOptions, catalog }) {
   const { id } = useParams(), [searchParams] = useSearchParams(), it = items.find(i => i.id == id)
+  const { state } = useLocation()
   const dariHilang = searchParams.get('dariHilang')
   const [confirmFound, setConfirmFound] = useState(false)
   const [busyFound, setBusyFound] = useState(false)
@@ -275,9 +276,10 @@ export default function Detail({ items, matches = [], dismissedMatches = [], dis
               const foundItem = items.find(x => x.id === f.id)
               return <Link key={f.id} className="related-item-link" to={'/barang/' + f.id}>{foundItem?.photo && <img className="claim-thumb-sm" src={foundItem.photo} alt={f.name} />}<span>Periksa temuan: {f.name}</span></Link>
             })}</div></div>}
-            {it.linkedLost && <p style={{ margin: 0 }}><Link to={'/barang/' + it.linkedLost}>Lihat laporan kehilangan terkait</Link></p>}
+            {it.linkedLost && <p style={{ margin: 0 }}><Link state={state} to={'/barang/' + it.linkedLost}>Lihat laporan kehilangan terkait</Link></p>}
             {caps.canRequestDeposit && <form className="row" onSubmit={e => { e.preventDefault(); act(id, 'deposit', { to: new FormData(e.currentTarget).get('to') }) }}><select aria-label="Tujuan penitipan" name="to">{staffOptions.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select><button className="btn alt">Titipkan ke petugas</button></form>}
             {caps.canCancelDeposit && <button className="btn alt" onClick={() => act(id, 'cancel-deposit')}>Batalkan penitipan</button>}
+            {it.hiddenFromPublic && it.hiddenReason && <p className="note"><strong>Pesan admin</strong> {it.hiddenReason}</p>}
             <ReportActions item={it} act={act} />
           </div>
           )}
@@ -286,7 +288,7 @@ export default function Detail({ items, matches = [], dismissedMatches = [], dis
             <div className="claim-list">{it.claims.map((c, k) => <article key={c.id} className="claim-summary">
               <div className="claim-summary-body">
                 <div className="claim-summary-head">
-                  <Link className="btn sm" to={'/klaim/' + id + '/chat?klaim=' + c.id}>{c.mine ? 'Klaim saya' : (c.claimantName ? `Klaim · ${c.claimantName}` : 'Berkas klaim ' + (k + 1))}</Link>
+                  <Link state={state} className="btn sm" to={'/klaim/' + id + '/chat?klaim=' + c.id}>{c.mine ? 'Klaim saya' : (c.claimantName ? `Klaim · ${c.claimantName}` : 'Berkas klaim ' + (k + 1))}</Link>
                   <TrackingBadge tone={c.claimStatus?.tone || 'info'}>{c.claimStatus?.label || c.state}</TrackingBadge>
                   {c.unread > 0 && <span className="nav-badge chat-badge">{c.unread} baru</span>}
                 </div>

@@ -559,3 +559,51 @@ footer .wrap{gap:20px}
 .access-links { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 14px; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--accent, #5eead4); font-size: 0.85rem; cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
 .link-btn:hover { opacity: 0.85; }
+
+/* Feedback for foreground operations, independent of background polling. */
+.fb-progress, .fb-initial, .fb-inline-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+}
+.fb-progress {
+  position: fixed;
+  z-index: 20000;
+  pointer-events: none;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  border: 1px solid #ffffff38;
+  border-radius: 24px;
+  padding: 10px 17px;
+  box-shadow: 0 5px 20px #052b202b;
+  background: #134b37;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.fb-initial { min-height: 42vh; font-weight: 600; }
+.fb-initial .fb-spinner { font-size: 24px; color: #31986e; }
+.fb-progress .fb-spinner { color: #ffdb80; }
+button[data-fb-loading] { cursor: progress; }
+.fb-spinner, .fb-inline-loading::before,
+button[data-fb-loading]:not(:has(.chat-spinner))::after {
+  content: "";
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 1em;
+  height: 1em;
+  vertical-align: middle;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: chat-spin .75s linear infinite;
+}
+button[data-fb-loading]:not(:has(.chat-spinner)) > svg:only-of-type { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .fb-spinner, .fb-inline-loading::before,
+  button[data-fb-loading]:not(:has(.chat-spinner))::after { animation: none; }
+}

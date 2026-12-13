@@ -122,7 +122,7 @@ export default function PhotoModeration({ item, onSave, onClose }) {
     {error && <p className="chat-error" role="alert">{error}</p>}
     {!review && (error
       ? <button type="button" className="btn alt sm" onClick={() => { setError(''); setLoadAttempt(loadAttempt + 1) }}>Muat ulang foto</button>
-      : <p role="status">Memuat foto laporan…</p>)}
+      : <p role="status" className="fb-inline-loading">Memuat foto laporan…</p>)}
     {review?.original && <>
       <p className="meta">Tarik kotak mengelilingi setiap informasi sensitif, lalu periksa hasil mosaik sebelum menyimpan.</p>
       <div className="photo-moderation-images">
@@ -150,7 +150,7 @@ export default function PhotoModeration({ item, onSave, onClose }) {
         <button className="btn" disabled={!preview || !reason.trim() || Boolean(status)}>Simpan moderasi</button>
       </form>
     </>}
-    {status && <p role="status" className="meta">{status}</p>}
+    {status && <p role="status" className="meta fb-inline-loading">{status}</p>}
     {review && <section className="photo-moderation-history">
       <h3>Riwayat moderasi foto</h3>
       {review.history.length ? <ul className="log">{review.history.map(entry => <li key={entry.id}>

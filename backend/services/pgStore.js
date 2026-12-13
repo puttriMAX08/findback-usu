@@ -9,7 +9,8 @@ import { selfUser } from './accounts.js'
 import { services, personal, inArchive, hasTransaction, matching, canReadClaimChat, canWriteClaimChat, isItemCustodian, reportContactId, codeExpired } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
 import { requirePhotoAdmin, checkPhotoRevision, photoBytes, photoDataUrl, validPhotoAreas, moderatePhoto, photoModeratedNotice } from './reportPhotos.js'
-import { MODERATION_CATEGORIES, COMPLAINT_CATEGORIES, resolveSettings, validateSettingUpdates, sanitizeAuditMetadata } from '../config/settings.js'
+import { moderationCategory, moderationMessage, revisionMessage } from './moderation.js'
+import { COMPLAINT_CATEGORIES, resolveSettings, validateSettingUpdates, sanitizeAuditMetadata } from '../config/settings.js'
 import { hasEligibleReturnTransactionForComplaint } from './tracking.js'
 import {
   ACCOUNT_STATUS,
@@ -595,10 +596,15 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     return null
   }
 
+  async function finishAdminNotice(db, type, id) {
+    const path = '/admin/pengguna?' + type + '=' + encodeURIComponent(id)
+    await db.query('UPDATE notifications SET read_at = now() WHERE internal_path = $1 AND read_at IS NULL', [path])
+  }
+
   async function addNotice(db, recipientId, reportId, message, matchedLostId = null, opts = {}) {
     if (!recipientId) return
-    const inferred = opts.eventType ? { eventType: opts.eventType, extraParams: opts.waParams || [] } : inferWaEvent(message, matchedLostId)
-    const eventType = inferred?.eventType || 'general'
+    const inferred = opts.inAppOnly ? null : opts.eventType ? { eventType: opts.eventType, extraParams: opts.waParams || [] } : inferWaEvent(message, matchedLostId)
+    const eventType = opts.eventType || inferred?.eventType || 'general'
     const internalPath = opts.internalPath || (reportId ? `/barang/${reportId}` : '/notifikasi')
 
     const recipientRows = recipientId === 'admin'
@@ -933,7 +939,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
           )
           await addNotice(client, 'admin', null, `Pengajuan ulang pendaftaran dari ${input.name} menunggu verifikasi admin.`, null, {
             eventType: 'admin_registration_queue',
-            internalPath: '/admin/pengguna',
+            internalPath: '/admin/pengguna?pendaftaran=' + encodeURIComponent(resubmitCandidate.id),
           })
           return {
             ...await createSession(client, { ...input, id: resubmitCandidate.id, role: 'user', active: false, status: ACCOUNT_STATUS.PENDING_APPROVAL }),
@@ -977,7 +983,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         )
         await addNotice(client, 'admin', null, `Pendaftaran baru dari ${input.name} menunggu verifikasi admin.`, null, {
           eventType: 'admin_registration_queue',
-          internalPath: '/admin/pengguna',
+          internalPath: '/admin/pengguna?pendaftaran=' + encodeURIComponent(id),
         })
         await addNotice(client, id, null, 'Pendaftaran diterima dan sedang menunggu verifikasi admin.', null, { internalPath: '/profil', required: true })
         return {
@@ -1098,9 +1104,10 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       )
       const account = res.rows[0]
       if (account && account.role !== 'admin' && account.status !== ACCOUNT_STATUS.SUSPENDED) {
-        await client.query('INSERT INTO account_recovery_requests (id, account_id, note) VALUES ($1,$2,$3)', [randomUUID(), account.id, note || ''])
+        const recoveryId = randomUUID()
+        await client.query('INSERT INTO account_recovery_requests (id, account_id, note) VALUES ($1,$2,$3)', [recoveryId, account.id, note || ''])
         await addNotice(client, 'admin', null, `Permintaan pemulihan kata sandi dari ${account.name} menunggu verifikasi admin.`, null, {
-          eventType: 'account_security', internalPath: '/admin/pengguna',
+          eventType: 'account_security', internalPath: '/admin/pengguna?pemulihan=' + encodeURIComponent(recoveryId),
         })
       }
       return {
@@ -1229,7 +1236,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const accName = accRes.rows[0]?.name || 'Pengguna'
       await addNotice(client, 'admin', null, `${accName} mengganti nomor WhatsApp dan menunggu persetujuan ulang.`, null, {
         eventType: 'admin_registration_queue',
-        internalPath: '/admin',
+        internalPath: '/admin/pengguna?pendaftaran=' + encodeURIComponent(row.id),
         waParams: [accName],
       })
       return {
@@ -1359,6 +1366,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
          WHERE id = $1 RETURNING name`,
         [target.id, nextStatus, nextActive, nextRole, reason, u.id, nextServiceUnit],
       )
+      await finishAdminNotice(client, 'pendaftaran', target.id)
       const targetName = updated.rows[0]?.name || 'Pengguna'
       if (decision === 'approve') {
         await addNotice(client, target.id, null, 'Pendaftaran akun Anda telah disetujui admin.', null, {
@@ -1402,7 +1410,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         [u.id, name, phone, idNum],
       )
       await addNotice(client, 'admin', null, `Perbaikan pendaftaran dari ${name} telah dikirim ulang untuk verifikasi.`, null, {
-        eventType: 'admin_registration_queue', internalPath: '/admin/pengguna',
+        eventType: 'admin_registration_queue', internalPath: '/admin/pengguna?pendaftaran=' + encodeURIComponent(u.id),
       })
       return { status: ACCOUNT_STATUS.PENDING_APPROVAL, message: 'Perbaikan pendaftaran berhasil dikirim untuk ditinjau kembali oleh Admin.' }
     })
@@ -1456,7 +1464,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       await client.query(`INSERT INTO account_data_change_requests (id, account_id, field_name, old_value, new_value, reason)
         VALUES ($1,$2,$3,$4,$5,$6)`, [reqId, u.id, fieldName, fieldName === 'whatsapp' ? (maskWhatsApp(u.whatsapp) || '') : (u[fieldName] || ''), newValue, reason])
       await addNotice(client, 'admin', null, `Permintaan perubahan data (${fieldName}) dari ${u.name} menunggu persetujuan.`, null, {
-        eventType: 'account_security', internalPath: '/admin/pengguna',
+        eventType: 'account_security', internalPath: '/admin/pengguna?perubahan=' + encodeURIComponent(reqId),
       })
       return { id: reqId, status: 'PENDING', message: 'Permintaan perubahan data telah dikirim ke Admin.' }
     })
@@ -1489,6 +1497,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const status = approved ? 'APPROVED' : 'REJECTED'
       await client.query('UPDATE account_data_change_requests SET status = $2, review_reason = $3, reviewed_by = $4 WHERE id = $1', [req.id, status, reason, u.id])
       await addNotice(client, req.account_id, null, `Permintaan perubahan data Anda telah ${approved ? 'disetujui' : 'ditolak'} admin.`, null, { internalPath: '/profil', required: true })
+      await finishAdminNotice(client, 'perubahan', req.id)
       await addAudit(client, u, approved ? 'data_change_approved' : 'data_change_rejected', 'account', req.account_id, reason, 'success', { field: req.field_name })
       return { id: req.id, status }
     })
@@ -1507,6 +1516,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         reviewed_by = $4, token_hash = $5, token_expires_at = $6 WHERE id::text = $1 AND status = 'PENDING' RETURNING id, account_id`,
       [reqId, status, reason, u.id, recoveryToken ? hashRecoveryToken(recoveryToken) : null, expiresAt ? new Date(expiresAt) : null])
       check(req, 'Permintaan pemulihan akun tidak ditemukan atau sudah diproses.', 404)
+      await finishAdminNotice(client, 'pemulihan', req.id)
       await addNotice(client, req.account_id, null, recoveryToken
         ? 'Pemulihan disetujui admin. Gunakan kode yang diberikan melalui kanal resmi.' : 'Permintaan pemulihan ditolak admin.', null, { internalPath: '/profil', required: true })
       await addAudit(client, u, recoveryToken ? 'recovery_approved' : 'recovery_rejected', 'account', req.account_id, reason)
@@ -1764,6 +1774,10 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
           const recipients = new Set([i.target, i.custodian, ...(i.arbitration ? ['admin'] : [])])
           await client.query(`UPDATE claims SET version = version + 1 WHERE report_id = $1 AND state = 'Menunggu'`, [i.id])
           for (const c of i.claims) recipients.add(c.actor)
+          if (i.hiddenFromPublic) {
+            recipients.delete('admin')
+            await addNotice(client, 'admin', i.id, revisionMessage(i.id), null, { eventType: 'report_revision', required: true, inAppOnly: true })
+          }
           recipients.delete(i.author)
           for (const recipient of recipients) {
             await addNotice(client, recipient, i.id, 'Pelapor memperbarui informasi barang.')
@@ -1784,13 +1798,14 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         check(!i.complaints.some(c => c.actor === u.id && !c.result), 'Pengaduan Anda sudah tercatat.')
         const text = field(b.text, 'dasar pengaduan')
         const category = COMPLAINT_CATEGORIES.some(cat => cat.id === b.category) ? b.category : 'salah_pengembalian'
+        const complaintId = randomUUID()
         await client.query(
           `INSERT INTO complaints (id, report_id, author_id, complaint, category, status)
            VALUES ($1, $2, $3, $4, $5, 'OPEN')`,
-          [randomUUID(), i.id, u.id, text, category],
+          [complaintId, i.id, u.id, text, category],
         )
         await addLog(client, i.id, 'Pengaduan diterima (' + category + ')')
-        await addNotice(client, 'admin', i.id, 'Tinjau pengaduan pengguna.')
+        await addNotice(client, 'admin', i.id, 'Tinjau pengaduan pengguna.', null, { internalPath: '/admin/pengaduan?id=' + complaintId })
         return
       }
 
@@ -1817,6 +1832,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
           `UPDATE complaints SET resolution = $2, status = 'RESOLVED', resolved_by = $3, resolved_at = now() WHERE id = $1`,
           [c.id, reason, u.id],
         )
+        await client.query('UPDATE notifications SET read_at = now() WHERE internal_path = $1 AND read_at IS NULL', ['/admin/pengaduan?id=' + c.id])
         await addLog(client, i.id, 'Admin mencatat hasil pemeriksaan pengaduan')
         await addNotice(client, c.actor, i.id, 'Hasil pemeriksaan pengaduan tersedia.')
         await addAudit(client, u, 'complaint_resolved', 'complaint', c.id, reason, 'success', { reportId: i.id })
@@ -1830,12 +1846,15 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         allow(u.role === 'admin')
         const mode = field(b.mode, 'tindakan moderasi', 40)
         const reason = field(b.reason, 'alasan moderasi', 500)
-        const category = MODERATION_CATEGORIES.some(cat => cat.id === b.category) ? b.category : i.moderationCategory || null
+        const category = moderationCategory(mode, b.category)
+        if (mode === 'unhide' && b.version != null) {
+          check(i.hiddenFromPublic && b.version === (i.reportVersion || 0), 'Laporan berubah. Buka kembali dan tinjau versi terbaru.', 409)
+        }
         if (mode === 'hide') {
           await client.query('UPDATE reports SET hidden_from_public = true, hidden_reason = $2, moderation_category = $3 WHERE id = $1', [i.id, reason, category])
           await addLog(client, i.id, 'Laporan disembunyikan dari publik oleh admin')
         } else if (mode === 'unhide') {
-          await client.query('UPDATE reports SET hidden_from_public = false, hidden_reason = NULL WHERE id = $1', [i.id])
+          await client.query('UPDATE reports SET hidden_from_public = false, hidden_reason = NULL, moderation_category = $2 WHERE id = $1', [i.id, category])
           await addLog(client, i.id, 'Laporan ditampilkan kembali ke publik oleh admin')
         } else if (mode === 'restrict-claims') {
           await client.query('UPDATE reports SET claims_restricted = true, claims_restricted_reason = $2, moderation_category = $3 WHERE id = $1', [i.id, reason, category])
@@ -1852,7 +1871,10 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         } else {
           check(false, 'Mode moderasi tidak dikenal.', 400)
         }
-        await addNotice(client, i.author, i.id, 'Laporan Anda dimoderasi oleh admin (' + mode + ').')
+        if (mode === 'hide' || mode === 'unhide') {
+          await client.query("UPDATE notifications SET read_at = now() WHERE report_id = $1 AND event_type = 'report_revision' AND read_at IS NULL", [i.id])
+        }
+        await addNotice(client, i.author, i.id, moderationMessage(mode, reason), null, { eventType: 'report_moderation', required: true, inAppOnly: true })
         await addAudit(client, u, 'report_moderated', 'report', i.id, reason, 'success', { mode, category })
         return
       }
@@ -2645,7 +2667,8 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
   async function markNotificationsRead(u, b = {}) {
     allow(Boolean(u))
     const nid = b?.notificationId != null ? Number(b.notificationId) : null
-    if (nid && Number.isInteger(nid)) {
+    if (nid != null) {
+      check(Number.isSafeInteger(nid) && nid > 0, 'ID notifikasi tidak valid.', 400)
       await pool.query('UPDATE notifications SET read_at = now() WHERE id = $1 AND recipient_id = $2 AND read_at IS NULL', [nid, u.id])
       invalidateStateCache()
       return

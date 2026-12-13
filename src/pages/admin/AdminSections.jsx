@@ -43,7 +43,7 @@ function formatDateTime(iso) {
 /* ==========================================================================
    1. LAPORAN BARANG (Table + Search/Filter + Pagination + Detail & Moderation Dialog + Photo Blur)
    ========================================================================== */
-export function AdminReportsSection({ items = [], catalog, act, savePhotoModeration, onFeedback }) {
+export function AdminReportsSection({ initialReportId, notices = [], markNotificationsRead, items = [], catalog, act, savePhotoModeration, onFeedback }) {
   const [query, setQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -87,10 +87,22 @@ export function AdminReportsSection({ items = [], catalog, act, savePhotoModerat
     return () => window.removeEventListener('keydown', onKey)
   }, [dialogState, photoTargetId])
 
-  function openDialog(item, tab = 'detail') {
-    setDialogState({ id: item.id, tab })
+  useEffect(() => {
+    const report = items.find(i => i.id === initialReportId)
+    if (report) openDialog(report, 'detail', false)
+  }, [initialReportId])
+
+  function openDialog(item, tab = 'detail', markRead = true) {
+    if (markRead) {
+      for (const n of notices) {
+        if (!n.read && n.item === item.id && n.eventType === 'report_revision' && n.noticeId != null) {
+          markNotificationsRead?.(n.noticeId)
+        }
+      }
+    }
+    setDialogState({ id: item.id, tab, version: item.reportVersion })
     setMode(item.hiddenFromPublic ? 'unhide' : 'hide')
-    setCategory(item.moderationCategory || 'perlu_pemeriksaan')
+    setCategory(item.hiddenFromPublic ? 'layak_tayang' : 'perlu_pemeriksaan')
     setReason('')
   }
 
@@ -104,7 +116,7 @@ export function AdminReportsSection({ items = [], catalog, act, savePhotoModerat
       if (mode === 'hold-handover' || mode === 'release-handover' || mode === 'archive') {
         ok = await act(selected.id, mode, { reason: reason.trim() })
       } else {
-        ok = await act(selected.id, 'moderate-report', { mode, category, reason: reason.trim() })
+        ok = await act(selected.id, 'moderate-report', { mode, category, version: dialogState.version, reason: reason.trim() })
       }
       if (ok) {
         setReason('')
@@ -206,6 +218,7 @@ export function AdminReportsSection({ items = [], catalog, act, savePhotoModerat
                         </StatusBadge>
                         {item.photoModeration?.pending && <StatusBadge tone="danger">Perlu blur foto</StatusBadge>}
                         {item.photoModeration?.moderated && <StatusBadge tone="success">Foto diblur</StatusBadge>}
+                        {notices.some(n => n.item === item.id && !n.read && n.eventType === 'report_revision') && <StatusBadge tone="info">Revisi baru</StatusBadge>}
                         {item.hiddenFromPublic && <StatusBadge tone="warning">Tersembunyi</StatusBadge>}
                         {item.claimsRestricted && <StatusBadge tone="warning">Klaim dibatasi</StatusBadge>}
                         {item.handoverHeld && <StatusBadge tone="danger">Ditahan</StatusBadge>}
@@ -449,7 +462,10 @@ export function AdminReportsSection({ items = [], catalog, act, savePhotoModerat
                         id="adm-mod-mode"
                         className="adm-select"
                         value={mode}
-                        onChange={e => setMode(e.target.value)}
+                        onChange={e => {
+                          setMode(e.target.value)
+                          setCategory(e.target.value === 'unhide' ? 'layak_tayang' : 'perlu_pemeriksaan')
+                        }}
                       >
                         <option value={selected.hiddenFromPublic ? 'unhide' : 'hide'}>
                           {selected.hiddenFromPublic ? 'Tampilkan kembali ke publik' : 'Sembunyikan dari publik'}
@@ -479,14 +495,14 @@ export function AdminReportsSection({ items = [], catalog, act, savePhotoModerat
                         value={category}
                         onChange={e => setCategory(e.target.value)}
                       >
-                        {(catalog?.moderationCategories || []).map(c => (
+                        {(catalog?.moderationCategories || []).filter(c => !!c.restore === (mode === 'unhide')).map(c => (
                           <option key={c.id} value={c.id}>{c.label}</option>
                         ))}
                       </select>
                     </div>
 
                     <div className="adm-field" style={{ gridColumn: '1 / -1' }}>
-                      <label htmlFor="adm-mod-reason">Alasan moderasi (wajib dicatat di audit log)</label>
+                      <label htmlFor="adm-mod-reason">{['hide', 'unhide'].includes(mode) ? 'Pesan untuk pelapor (wajib, juga tercatat di log audit)' : 'Alasan moderasi (wajib dicatat di log audit)'}</label>
                       <textarea
                         id="adm-mod-reason"
                         className="adm-textarea"
@@ -1165,7 +1181,7 @@ export function AdminUsersSection({
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const safePage = Math.min(page, totalPages)
   const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize)
-  const selected = registrations.find(r => r.id === selectedId) || null
+  const selected = filtered.find(r => r.id === selectedId) || null
 
   function toggleSelect(reg) {
     if (selectedId === reg.id) {
@@ -1186,7 +1202,19 @@ export function AdminUsersSection({
         reason: reason.trim(),
         serviceUnitId: serviceId || undefined,
       })
-      if (ok) { setReason(''); onFeedback(`Keputusan (${decision}) untuk ${selected.name} tercatat.`) }
+      if (ok) {
+        const targetName = selected.name
+        const isStaffAccount = selected.role === 'staff' || selected.requestedRole === 'staff'
+        setReason('')
+        setSelectedId(null)
+        if (decision === 'approve') {
+          onFeedback(`Akun ${targetName} telah disetujui dan berstatus Aktif (${isStaffAccount ? 'tab Petugas' : 'tab Pengguna Aktif'}).`)
+        } else if (decision === 'request_revision') {
+          onFeedback(`Permintaan perbaikan data untuk ${targetName} telah dikirim.`)
+        } else {
+          onFeedback(`Pendaftaran ${targetName} telah ditolak.`)
+        }
+      }
     } finally { setBusy(false) }
   }
 
@@ -1470,6 +1498,20 @@ export function AdminUsersSection({
                   style={{ maxWidth: 320, borderRadius: 6, marginTop: 8, border: '1px solid var(--adm-border)' }}
                 />
               </details>
+            )}
+
+            {(selected.status === 'PENDING_APPROVAL' || selected.status === 'PENDING_OTP' || selected.status === 'NEEDS_REVISION') &&
+              (selected.role === 'staff' || selected.requestedRole === 'staff') &&
+              facultyServices.length > 0 && (
+              <div className="adm-field">
+                <label>Tetapkan unit layanan fakultas saat menyetujui (opsional)</label>
+                <select className="adm-select" value={serviceId} onChange={e => setServiceId(e.target.value)}>
+                  <option value="">— Pilih unit layanan fakultas —</option>
+                  {facultyServices.filter(s => s.active).map(s => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+              </div>
             )}
 
             <div className="adm-field">
@@ -2079,10 +2121,11 @@ export function AdminSettingsSection({ catalog, settings = {}, updateSystemSetti
 function classifyAdminNotice(n) {
   const ev = n.eventType || ''
   const txt = (n.text || '').toLowerCase()
+  if (txt.includes('sengketa identitas')) return { cat: 'complaints', label: 'Pengaduan', target: 'complaints', tone: 'danger' }
   if (ev.includes('registration') || ev.includes('account') || txt.includes('pendaftaran') || txt.includes('akun') || txt.includes('pemulihan') || txt.includes('perubahan data')) {
     return { cat: 'accounts', label: 'Akun & Verifikasi', target: 'users', tone: 'warning' }
   }
-  if (ev.includes('dispute') || txt.includes('mediasi') || txt.includes('pesaing') || txt.includes('keberatan')) {
+  if (ev.includes('dispute') || txt.includes('mediasi') || txt.includes('pesaing') || txt.includes('bersaing') || txt.includes('keberatan')) {
     return { cat: 'mediation', label: 'Mediasi', target: 'mediation', tone: 'danger' }
   }
   if (txt.includes('pengaduan') || txt.includes('sengketa identitas')) {
@@ -2098,7 +2141,7 @@ export function AdminNotificationsSection({
   onNavigate,
   onFeedback,
 }) {
-  const [filter, setFilter] = useState('all')
+  const [filter, setFilter] = useState('unread')
   const [busy, setBusy] = useState(false)
 
   const filtered = notices.filter(n => {
@@ -2119,15 +2162,21 @@ export function AdminNotificationsSection({
   }
 
   async function markOne(n) {
-    if (!markNotificationsRead || n.read) return
-    await markNotificationsRead(n.noticeId ?? undefined)
+    if (n.read) return true
+    if (!markNotificationsRead || busy || n.noticeId == null) return false
+    setBusy(true)
+    try {
+      return await markNotificationsRead(n.noticeId)
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function openNotice(n, target) {
-    if (!n.read && markNotificationsRead) {
-      await markNotificationsRead(n.noticeId ?? undefined)
-    }
-    if (onNavigate) onNavigate(target)
+    if (!await markOne(n)) return
+    const tab = n.internalPath?.includes('?pemulihan=') ? 'recovery'
+      : n.internalPath?.includes('?perubahan=') ? 'changes' : 'pending'
+    if (onNavigate) onNavigate(target, target === 'reports' ? n.item : target === 'users' ? tab : undefined)
   }
 
   return (
@@ -2135,7 +2184,7 @@ export function AdminNotificationsSection({
       <PageHeader
         title="Notifikasi Administratif"
         subtitle="Pantau pendaftaran baru, eskalasi mediasi, pengaduan, dan aktivitas operasional langsung dari Dashboard Admin."
-        actions={
+        action={
           <button
             type="button"
             className="adm-btn is-secondary"
@@ -2149,8 +2198,8 @@ export function AdminNotificationsSection({
 
       <div className="adm-tabs" role="tablist" style={{ marginBottom: 14 }}>
         {[
-          { id: 'all', label: `Semua (${notices.length})` },
           { id: 'unread', label: `Belum dibaca (${unreadNotices})` },
+          { id: 'all', label: `Semua (${notices.length})` },
           { id: 'accounts', label: 'Akun & Verifikasi' },
           { id: 'mediation', label: 'Mediasi' },
           { id: 'complaints', label: 'Pengaduan' },
@@ -2173,8 +2222,8 @@ export function AdminNotificationsSection({
         <div className="adm-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {filtered.length === 0 ? (
             <EmptyState
-              title="Tidak ada notifikasi"
-              description={filter === 'unread' ? 'Semua notifikasi administratif sudah dibaca.' : 'Belum ada notifikasi pada kategori ini.'}
+              message={filter === 'unread' ? 'Semua notifikasi sudah dibaca' : 'Tidak ada notifikasi'}
+              sub={filter === 'unread' ? 'Buka tab Semua untuk melihat riwayat.' : 'Belum ada notifikasi pada kategori ini.'}
             />
           ) : (
             filtered.map((n, idx) => {
@@ -2197,7 +2246,7 @@ export function AdminNotificationsSection({
                   <div style={{ flex: '1 1 280px', minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
                       <StatusBadge tone={info.tone}>{info.label}</StatusBadge>
-                      {!n.read && <StatusBadge tone="success">Baru</StatusBadge>}
+                      <StatusBadge tone={n.read ? 'neutral' : 'success'}>{n.read ? 'Sudah dibaca' : 'Belum dibaca'}</StatusBadge>
                       <small style={{ color: 'var(--adm-muted)' }}>{n.time}</small>
                     </div>
                     <p style={{ margin: 0, fontWeight: n.read ? 400 : 600, fontSize: '0.9rem' }}>{n.text}</p>
@@ -2207,14 +2256,16 @@ export function AdminNotificationsSection({
                       <button
                         type="button"
                         className="adm-btn is-secondary"
+                        disabled={busy}
                         onClick={() => markOne(n)}
                       >
-                        <CheckCircle2 size={13} /> Tandai dibaca
+                        <CheckCircle2 size={13} /> Tandai sudah dibaca
                       </button>
                     )}
                     <button
                       type="button"
                       className="adm-btn is-primary"
+                      disabled={busy}
                       onClick={() => openNotice(n, info.target)}
                     >
                       Tinjau

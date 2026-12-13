@@ -35,7 +35,7 @@ export default function Home({ items, role, catalog }) {
       {areas.map(([value,label])=><option key={value} value={value}>{value ? label : 'Semua area Fasilkom-TI'}</option>)}
     </select></div>
     {error ? <p className="box" role="alert">{error}</p> : pending && !list.length ?
-      <p className="box" role="status">Memuat daftar barang.</p> : list.length ? <div className="grid" aria-busy={pending}>{list.map(i=><ItemCard key={i.id} item={i}/>)}</div> : <div className="box empty"><Search/><h3>Tidak ada laporan yang cocok</h3><button className="btn alt" onClick={()=>{setType('');setCat('');setQ('');setDate('');setArea('')}}>Hapus filter</button></div>}
+      <p className="box fb-inline-loading" role="status">Memuat daftar barang.</p> : list.length ? <div className="grid" aria-busy={pending}>{list.map(i=><ItemCard key={i.id} item={i}/>)}</div> : <div className="box empty"><Search/><h3>Tidak ada laporan yang cocok</h3><button className="btn alt" onClick={()=>{setType('');setCat('');setQ('');setDate('');setArea('')}}>Hapus filter</button></div>}
     </section>
   </>
 }

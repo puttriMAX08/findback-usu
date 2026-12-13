@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { request, setSession } from '../config/api'
+import { useActionFeedback } from './useActionFeedback'
 
 const connectionError = 'Server belum terhubung. Mencoba kembali.'
 
@@ -7,6 +8,7 @@ export function useBackend() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const revision = useRef(0)
+  const { processing, startAction } = useActionFeedback()
 
   const refresh = useCallback(async () => {
     const current = ++revision.current
@@ -36,7 +38,8 @@ export function useBackend() {
     }
   }, [refresh])
 
-  async function mutate(operation) {
+  async function mutate(operation, silent = false) {
+    const finish = silent ? null : startAction()
     setError('')
     try {
       const result = await operation()
@@ -46,6 +49,8 @@ export function useBackend() {
       setError(error.message)
       await refresh()
       return false
+    } finally {
+      finish?.()
     }
   }
 
@@ -105,6 +110,7 @@ export function useBackend() {
     adminData: data?.adminData || null,
     role: data?.user?.role,
     ready: Boolean(data),
+    processing,
     error, setError, login, verifyOtp, resendOtp,
     forgotPassword, resetPassword, reportIdentityDispute,
     completeProfile, resubmitRegistration, updateSafeProfile, changePassword,
@@ -121,7 +127,7 @@ export function useBackend() {
       await request('/items/' + id + '/moderate-photo', { method: 'POST', body })
       await refresh()
     },
-    act: (id, action, body = {}) => mutate(() => request('/items/' + id + '/' + action, { method: 'POST', body })),
+    act: (id, action, body = {}) => mutate(() => request('/items/' + id + '/' + action, { method: 'POST', body }), action === 'read-chat'),
     reviewRegistration: (id, body) => mutate(() => request('/admin/registrations/' + id + '/review', { method: 'POST', body })),
     adminAccountAction: (id, body) => mutate(() => request('/admin/accounts/' + id + '/action', { method: 'POST', body })),
     assignStaffService: (id, body) => mutate(() => request('/admin/staff/' + id + '/assign-service', { method: 'POST', body })),

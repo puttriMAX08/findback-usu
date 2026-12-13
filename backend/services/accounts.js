@@ -72,6 +72,13 @@ export function createAccountsService(state) {
 
   const activeAdmins = () => [...accounts.values()].filter(a => a.role === 'admin' && isAccountActive(a))
 
+  function finishAdminNotice(type, id) {
+    const path = '/admin/pengguna?' + type + '=' + encodeURIComponent(id)
+    for (const n of state.notices) {
+      if (n.internalPath === path) n.read = true
+    }
+  }
+
   const pushAccountNotice = (recipient, eventType, text, internalPath) => {
     if (!recipient) return
     state.notices.unshift({
@@ -189,7 +196,7 @@ export function createAccountsService(state) {
           proofAttachment: input.proofAttachment,
         })
         for (const adm of activeAdmins()) {
-          pushAccountNotice(adm, 'admin_registration_queue', `Pengajuan ulang pendaftaran dari ${rejectedMatch.name} menunggu verifikasi.`, '/admin')
+          pushAccountNotice(adm, 'admin_registration_queue', `Pengajuan ulang pendaftaran dari ${rejectedMatch.name} menunggu verifikasi.`, '/admin/pengguna?pendaftaran=' + encodeURIComponent(rejectedMatch.id))
         }
         pushAccountNotice(rejectedMatch, 'account_security', 'Pengajuan ulang pendaftaran Anda berhasil dikirim dan menunggu pemeriksaan Admin.', '/profil')
         return {
@@ -254,7 +261,7 @@ export function createAccountsService(state) {
         })
       }
       for (const adm of activeAdmins()) {
-        pushAccountNotice(adm, 'admin_registration_queue', `Pendaftaran baru dari ${u.name} (${u.userType}) menunggu verifikasi identitas.`, '/admin')
+        pushAccountNotice(adm, 'admin_registration_queue', `Pendaftaran baru dari ${u.name} (${u.userType}) menunggu verifikasi identitas.`, '/admin/pengguna?pendaftaran=' + encodeURIComponent(u.id))
       }
       pushAccountNotice(u, 'account_security', 'Pendaftaran berhasil dikirim dan sedang menunggu verifikasi identitas oleh Admin.', '/profil')
       recordAudit(u, 'account_registered', 'account', u.id, `Pendaftaran ${u.userType}`, 'success')
@@ -330,7 +337,7 @@ export function createAccountsService(state) {
       }
       state.recoveryRequests.unshift(req)
       for (const adm of activeAdmins()) {
-        pushAccountNotice(adm, 'account_security', `Permintaan pemulihan kata sandi dari ${account.name} menunggu verifikasi Admin.`, '/admin')
+        pushAccountNotice(adm, 'account_security', `Permintaan pemulihan kata sandi dari ${account.name} menunggu verifikasi Admin.`, '/admin/pengguna?pemulihan=' + encodeURIComponent(req.id))
       }
       recordAudit(null, 'recovery_requested', 'account', account.id, note || 'Permintaan lupa sandi', 'success')
     }
@@ -344,6 +351,7 @@ export function createAccountsService(state) {
     const decision = field(b.decision, 'keputusan', 20).toLowerCase()
     check(['approve', 'reject'].includes(decision), 'Keputusan harus approve atau reject.', 400)
     const reason = field(b.reason, 'alasan keputusan', 500)
+    finishAdminNotice('pemulihan', req.id)
     req.reviewReason = reason
     req.reviewedBy = u.id
     req.reviewedAt = Date.now()
@@ -426,7 +434,7 @@ export function createAccountsService(state) {
     target.resubmitCount = (target.resubmitCount || 0) + 1
 
     for (const adm of activeAdmins()) {
-      pushAccountNotice(adm, 'admin_registration_queue', `${target.name} mengirim perbaikan data pendaftaran untuk diverifikasi ulang.`, '/admin')
+      pushAccountNotice(adm, 'admin_registration_queue', `${target.name} mengirim perbaikan data pendaftaran untuk diverifikasi ulang.`, '/admin/pengguna?pendaftaran=' + encodeURIComponent(target.id))
     }
     recordAudit(target, 'registration_resubmitted', 'account', target.id, 'Perbaikan data pendaftaran', 'success')
     return { user: selfUser(target), message: 'Perbaikan data berhasil dikirim dan menunggu pemeriksaan Admin.' }
@@ -506,7 +514,7 @@ export function createAccountsService(state) {
     }
     state.dataChangeRequests.unshift(req)
     for (const adm of activeAdmins()) {
-      pushAccountNotice(adm, 'admin_registration_queue', `${target.name} mengajukan perubahan data (${fieldName}) untuk diperiksa Admin.`, '/admin')
+      pushAccountNotice(adm, 'admin_registration_queue', `${target.name} mengajukan perubahan data (${fieldName}) untuk diperiksa Admin.`, '/admin/pengguna?perubahan=' + encodeURIComponent(req.id))
     }
     recordAudit(target, 'data_change_requested', 'account', target.id, `${fieldName}: ${reason}`, 'success')
     return { id: req.id, status: req.status, message: 'Permintaan perubahan data dikirim ke Admin. Data lama tetap berlaku selama pemeriksaan.' }
@@ -544,6 +552,7 @@ export function createAccountsService(state) {
     req.reviewReason = reason
     req.reviewedBy = u.id
     req.reviewedAt = Date.now()
+    finishAdminNotice('perubahan', req.id)
     return { id: req.id, status: req.status }
   }
 
@@ -665,6 +674,7 @@ export function createAccountsService(state) {
       revokeAllSessions(target.id)
     }
 
+    finishAdminNotice('pendaftaran', target.id)
     target.reviewReason = reason
     target.reviewedBy = u.id
     target.reviewedAt = Date.now()

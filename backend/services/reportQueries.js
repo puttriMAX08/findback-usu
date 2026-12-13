@@ -10,6 +10,29 @@ import { MODERATION_CATEGORIES, COMPLAINT_CATEGORIES, SETTINGS_META, resolveSett
 import { buildReportTracking, buildClaimTracking, buildCapabilities } from './tracking.js'
 
 const recommendationScore = 40
+
+// Older admin alerts only stored a generic route. Match complete templates
+// and leave duplicate names or unrelated requests for manual review.
+function registrationReviewed(notice, registrations) {
+  if (notice.eventType !== 'admin_registration_queue') return false
+  const path = notice.internalPath || '/admin'
+  let matches
+  if (path.startsWith('/admin/pengguna?pendaftaran=')) {
+    const id = new URLSearchParams(path.split('?')[1]).get('pendaftaran')
+    matches = registrations.filter(r => r.id === id)
+  } else if (path === '/admin' || path === '/admin/pengguna' || path === '/notifikasi') {
+    const text = notice.text || ''
+    const name = text.match(/^(?:Pendaftaran baru|Pengajuan ulang pendaftaran) dari (.+) menunggu verifikasi admin\.$/)?.[1]
+      || text.match(/^Pendaftaran baru dari (.+) \([^()]+\) menunggu verifikasi identitas\.$/)?.[1]
+      || text.match(/^Pengajuan ulang pendaftaran dari (.+) menunggu verifikasi\.$/)?.[1]
+      || text.match(/^Perbaikan pendaftaran dari (.+) telah dikirim ulang untuk verifikasi\.$/)?.[1]
+      || text.match(/^(.+) mengirim perbaikan data pendaftaran untuk diverifikasi ulang\.$/)?.[1]
+      || text.match(/^(.+) mengganti nomor WhatsApp dan menunggu persetujuan ulang\.$/)?.[1]
+    if (!name) return false
+    matches = registrations.filter(r => r.name === name)
+  } else return false
+  return matches.length === 1 && ['ACTIVE', 'REJECTED', 'NEEDS_REVISION', 'SUSPENDED'].includes(matches[0].status)
+}
 export const matchNoticeScore = 60
 export const matchKey = (lost, found) => `${lost}:${found}`
 
@@ -77,10 +100,10 @@ export function createReportQueries({
 
   function editMode(i, u) {
     if (!personal(u) || i.author !== u.id || i.cancelled || i.returned) return null
-    if (i.type === 'temuan' && i.custodian !== i.author) return null
+    if (i.type === 'temuan' && i.custodian !== i.author) return i.hiddenFromPublic ? 'limited' : null
     const related = i.type === 'hilang' ? items.filter(found => !found.archived && !inArchive(found) &&
       (found.linkedLost === i.id || found.claims.some(claim => claim.linkedLostId === i.id))) : []
-    if ([i, ...related].some(item => item.claims.some(c => c.state === 'Disetujui'))) return null
+    if ([i, ...related].some(item => item.claims.some(c => c.state === 'Disetujui'))) return i.hiddenFromPublic ? 'limited' : null
     if (i.target || i.claims.length || hasTransaction(related, i)) return 'limited'
     return 'full'
   }
@@ -126,7 +149,7 @@ export function createReportQueries({
       cancelled: !!i.cancelled,
       editMode: mode,
       canCancelReport: mode === 'full',
-      reportVersion: mode ? (i.reportVersion || 0) : undefined,
+      reportVersion: mode || isAdmin ? (i.reportVersion || 0) : undefined,
       editSecret: mode === 'full' ? i.secret : undefined,
       hasReportPhoto: mode === 'full' ? hasPhoto : undefined,
       photoModeration: isAdmin && !i.cancelled && (hasPhoto || i.photoReviewRequired)
@@ -371,7 +394,7 @@ export function createReportQueries({
         item: notice.item ?? null,
         eventType: notice.eventType || 'general',
         internalPath: notice.internalPath || (notice.item ? `/barang/${notice.item}` : '/notifikasi'),
-        read: Boolean(notice.read),
+        read: Boolean(notice.read || (isAdmin && registrationReviewed(notice, registrations))),
       }))
     const unreadNotices = myNotices.filter(n => !n.read).length
     const myNotificationPrefs = u

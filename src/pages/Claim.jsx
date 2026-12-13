@@ -3,7 +3,7 @@ import { ItemArt } from '../components/ItemCard'
 import ClaimConversation from '../components/ClaimConversation'
 import { ProgressStepper, TrackingBadge, TransactionHoldBanner } from '../components/TrackingWidgets'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 export function Claim({ items, act }) {
   const [attachment, setAttachment] = useState()
@@ -38,6 +38,7 @@ export function Claim({ items, act }) {
 
 export function Chat({ role, items, caseThreads = [], act, sendClaimMessage, grantChatAccess }) {
   const { id } = useParams(), [query] = useSearchParams(), item = items.find(i => i.id == id)
+  const { state } = useLocation()
   const claim = item?.claims.find(c => c.id === query.get('klaim'))
   const [reason, setReason] = useState('')
   const [mediationText, setMediationText] = useState('')
@@ -101,7 +102,7 @@ export function Chat({ role, items, caseThreads = [], act, sendClaimMessage, gra
           <TrackingBadge tone={claim.claimStatus?.tone || 'info'}>{claim.claimStatus?.label || claim.state}</TrackingBadge>
         </div>
         <p className="meta" style={{ margin: '4px 0 0' }}>
-          Barang: <Link to={'/barang/' + id}><b>{item.name}</b></Link>
+          Barang: <Link state={state} to={'/barang/' + id}><b>{item.name}</b></Link>
           {item.keeper ? ` · Penanggung jawab: ${item.keeper}` : ''}
         </p>
       </div>
@@ -148,7 +149,7 @@ export function Chat({ role, items, caseThreads = [], act, sendClaimMessage, gra
         <h2>Laporan Kehilangan Terkait</h2>
         {linkedLostItem ? (
           <p style={{ margin: '0 0 8px' }}>
-            Terkait dengan <Link to={'/barang/' + linkedLostItem.id}><b>#{linkedLostItem.id} {linkedLostItem.name}</b></Link> ({linkedLostItem.status}).
+            Terkait dengan <Link state={state} to={'/barang/' + linkedLostItem.id}><b>#{linkedLostItem.id} {linkedLostItem.name}</b></Link> ({linkedLostItem.status}).
           </p>
         ) : (
           <p className="meta" style={{ margin: '0 0 8px' }}>Klaim ini belum dikaitkan dengan laporan kehilangan. Kamu dapat mengaitkannya sebelum keputusan final agar laporan kehilangan ikut selesai setelah serah terima.</p>

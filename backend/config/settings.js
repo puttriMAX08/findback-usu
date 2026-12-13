@@ -33,6 +33,9 @@ export const SETTINGS_META = [
 ]
 
 export const MODERATION_CATEGORIES = [
+  { id: 'layak_tayang', label: 'Layak ditampilkan kembali', restore: true },
+  { id: 'sudah_diperbaiki', label: 'Perbaikan telah diverifikasi', restore: true },
+  { id: 'sesuai_ketentuan', label: 'Sesuai ketentuan', restore: true },
   { id: 'palsu', label: 'Laporan palsu' },
   { id: 'spam', label: 'Laporan spam' },
   { id: 'duplikat', label: 'Laporan duplikat terkonfirmasi' },

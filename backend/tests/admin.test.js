@@ -200,3 +200,46 @@ test('Penahanan serah terima, pembatalan persetujuan, moderasi granular, layanan
     await new Promise(resolve => server.close(resolve))
   }
 })
+
+test('Revisi privat, baca per notifikasi dan publikasi ulang setelah tinjauan admin', () => {
+  const { db, login } = createFixture()
+  const admin = db.user(login('admin').token)
+  const ari = db.user(login('ari').token)
+  const nia = db.user(login('nia').token)
+  const moderate = (mode, version) => db.act(admin, 3, 'moderate-report', {
+    mode, version, category: 'info_sensitif', reason: 'Hapus nomor telepon',
+  })
+  moderate('hide')
+  assert.match(db.snapshot(ari).notices[0].text, /Hapus nomor telepon/)
+  const edit = version => db.act(ari, 3, 'edit-report', { version, desc: 'Deskripsi baru ' + version })
+  edit(0)
+  edit(1)
+  assert.ok(!db.snapshot(nia).items.some(i => i.id === 3))
+  const revisions = () => db.snapshot(admin).notices.filter(n => n.eventType === 'report_revision')
+  assert.equal(revisions().length, 2)
+  db.markNotificationsRead(admin, { notificationId: revisions()[0].noticeId })
+  assert.deepEqual(revisions().map(n => n.read), [true, false])
+  assert.throws(() => moderate('unhide', 1), {status: 409})
+  moderate('unhide', 2)
+  assert.ok(revisions().every(n => n.read))
+  assert.equal(db.snapshot(admin).items.find(i => i.id === 3).moderationCategory, 'layak_tayang')
+  assert.equal(db.snapshot(nia).items.find(i => i.id === 3).desc, 'Deskripsi baru 1')
+})
+
+test('Notifikasi pendaftaran lama mengikuti hasil tinjauan tanpa menutup permintaan lain', () => {
+  const { db, state, login } = createFixture()
+  const admin = db.user(login('admin').token)
+  const notice = { id: 'admin', eventType: 'admin_registration_queue', internalPath: '/admin/pengguna' }
+  state.notices.push(
+    { ...notice, text: 'Pendaftaran baru dari Ari menunggu verifikasi admin.' },
+    { ...notice, text: 'Pendaftaran baru dari Petugas Kebersihan (staff) menunggu verifikasi identitas.' },
+    { ...notice, text: 'Ari mengajukan perubahan data (email) untuk diperiksa Admin.' },
+  )
+  assert.equal(db.snapshot(admin).unreadNotices, 2)
+  db.reviewRegistration(admin, 'kebersihan', { decision: 'approve', reason: 'Identitas benar' })
+  const result = db.snapshot(admin)
+  assert.deepEqual(result.notices.map(n => n.read), [true, true, false])
+  assert.equal(result.unreadNotices, 1)
+  db.markNotificationsRead(admin)
+  assert.equal(db.snapshot(admin).unreadNotices, 0)
+})

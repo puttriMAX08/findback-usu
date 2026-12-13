@@ -131,6 +131,7 @@ test('Komunikasi Kasus 2-Arah: Permintaan keterangan Admin, balasan + foto user,
     partyId: 'nia',
     kind: 'admin_request',
     text: 'Mohon sebutkan merk dan daya (watt) charger Anda.',
+    attachment: sampleJpeg,
     deadlineHours: 24,
   })
   assert.equal(reqRes.requestStatus, 'WAITING')
@@ -140,6 +141,7 @@ test('Komunikasi Kasus 2-Arah: Permintaan keterangan Admin, balasan + foto user,
     partyId: 'nia',
     kind: 'internal_note',
     text: 'Catatan internal: bukti awal Nia sangat kuat.',
+    attachment: sampleJpeg,
   })
 
   // 2. Nia menerima notifikasi dengan deep link /chat?kasus=..., dan melihat permintaan di caseThreads
@@ -147,11 +149,16 @@ test('Komunikasi Kasus 2-Arah: Permintaan keterangan Admin, balasan + foto user,
   assert.ok(snapNia.notices.some(n => n.internalPath === `/chat?kasus=${found.id}`))
   assert.equal(snapNia.caseThreads.length, 1)
   assert.equal(snapNia.caseThreads[0].openRequests, 1)
+  assert.equal(snapNia.caseThreads[0].messages[0].attachment, sampleJpeg)
   assert.equal(snapNia.caseThreads[0].messages.length, 1, 'Catatan internal Admin tidak boleh muncul ke pengguna')
 
   // 3. Bima (pengaju pesaing) TIDAK BOLEH melihat pertanyaan/jawaban Nia!
   const snapBima = db.snapshot(bima)
   assert.equal(snapBima.caseThreads.length, 0)
+  assert.throws(() => db.sendCaseMessage(admin, found.id, { partyId: 'nia', attachment: 'invalid' }), { status: 400 })
+  const photo = db.sendCaseMessage(admin, found.id, { partyId: 'nia', attachment: sampleJpeg })
+  assert.equal(db.snapshot(nia).caseThreads[0].messages.find(m => m.id === photo.id).attachment, sampleJpeg)
+  assert.equal(db.snapshot(bima).caseThreads.length, 0)
 
   // 4. Citra (bukan peserta kasus) ditolak mengirim pesan kasus (403)
   assert.throws(() => db.sendCaseMessage(citra, found.id, { text: 'Saya menyusup' }), { status: 403 })

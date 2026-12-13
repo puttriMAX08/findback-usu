@@ -10,7 +10,8 @@ import { ACCOUNT_STATUS, isAccountActive } from '../utils/registration.js'
 import { isKtmReport } from '../config/waTemplates.js'
 import { createMemoryWaOutbox } from './waOutbox.js'
 import { requirePhotoAdmin, checkPhotoRevision, photoBytes, photoDataUrl, validPhotoAreas, moderatePhoto, photoModeratedNotice } from './reportPhotos.js'
-import { MODERATION_CATEGORIES, COMPLAINT_CATEGORIES, resolveSettings, validateSettingUpdates, sanitizeAuditMetadata } from '../config/settings.js'
+import { moderationCategory, moderationMessage, revisionMessage } from './moderation.js'
+import { COMPLAINT_CATEGORIES, resolveSettings, validateSettingUpdates, sanitizeAuditMetadata } from '../config/settings.js'
 import { hasEligibleReturnTransactionForComplaint } from './tracking.js'
 
 const limitedFields = ['loc', 'desc']
@@ -38,7 +39,12 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   if (!state.systemSettings) state.systemSettings = {}
   const outbox = createMemoryWaOutbox(state, whatsappProvider)
   const { accounts, items, notices, notifiedMatches, submissions, directChats = [] } = state
-  const { editMode, matchesFor, snapshot, search } = createReportQueries(state)
+  const { editMode, matchesFor, snapshot: buildSnapshot, search } = createReportQueries(state)
+  let noticeSequence = Math.max(0, ...notices.map(n => Number(n.noticeId) || 0))
+  function snapshot(...args) {
+    for (const n of notices) n.noticeId ??= ++noticeSequence
+    return buildSnapshot(...args)
+  }
   const currentSettings = () => resolveSettings(state.systemSettings)
   const audit = (actor, action, targetType, targetId, reason = '', outcome = 'success', metadata = {}) => {
     state.auditLogs.unshift({
@@ -76,15 +82,15 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     if (t.includes('jam') || t.includes('hari') || t.includes('arsip')) return { eventType: 'sla_reminder', params: item => [item.name, text] }
     return null
   }
-  const notify = (id,item,text,matchKeyVal,customPath) => {
+  const notify = (id,item,text,matchKeyVal,customPath,requiredEvent) => {
     if (!id) return
     const recipients = id === 'admin' ? activeAdminIds() : [id]
-    const inferred = inferEvent(text, matchKeyVal)
-    const eventType = inferred?.eventType || 'general'
+    const inferred = requiredEvent ? null : inferEvent(text, matchKeyVal)
+    const eventType = requiredEvent || inferred?.eventType || 'general'
     const internalPath = customPath || (item ? `/barang/${item.id}` : '/notifikasi')
     for (const recipientId of recipients) {
       const pref = outbox.getPreference(recipientId, eventType)
-      if (pref.inAppEnabled) {
+      if (requiredEvent || pref.inAppEnabled) {
         notices.unshift({ id: recipientId, item: item?.id ?? null, eventType, internalPath, text, time: timestamp(), matchKey: matchKeyVal, read: false })
       }
       const acc = accounts.get(recipientId)
@@ -198,6 +204,10 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       if(c.state==='Menunggu')c.version++
       recipients.add(c.actor)
     }
+    if (i.hiddenFromPublic) {
+      recipients.delete('admin')
+      notify('admin', i, revisionMessage(i.id), null, null, 'report_revision')
+    }
     recipients.delete(i.author)
     for(const id of recipients)notify(id,i,'Pelapor memperbarui informasi barang.')
     notifyMatches(i)
@@ -223,8 +233,9 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       check(hasEligibleReturnTransactionForComplaint(i), 'Pengaduan pengembalian hanya tersedia untuk barang temuan yang telah dikembalikan atau memiliki transaksi pengembalian yang sah.')
       check(!i.complaints.some(c=>c.actor===u.id && !c.result),'Pengaduan Anda sudah tercatat.')
       const category = COMPLAINT_CATEGORIES.some(cat => cat.id === b.category) ? b.category : 'salah_pengembalian'
-      i.complaints.push({id:randomUUID(),actor:u.id,category,status:'OPEN',notes:[],text:field(b.text,'dasar pengaduan'),result:''})
-      record(i,'Pengaduan diterima (' + category + ')');notify('admin',i,'Tinjau pengaduan pengguna.');return
+      const complaintId = randomUUID()
+      i.complaints.push({id:complaintId,actor:u.id,category,status:'OPEN',notes:[],text:field(b.text,'dasar pengaduan'),result:''})
+      record(i,'Pengaduan diterima (' + category + ')');notify('admin',i,'Tinjau pengaduan pengguna.',null,'/admin/pengaduan?id=' + complaintId);return
     }
     if(action==='complaint-note'){
       allow(u.role==='admin');const c=i.complaints.find(c=>c.id===b.id)
@@ -238,6 +249,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       allow(u.role==='admin');const c=i.complaints.find(c=>c.id===b.id)
       check(c && !c.result,'Pengaduan tidak tersedia atau sudah ditangani.')
       const reason=field(b.reason,'hasil pemeriksaan')
+      for (const n of notices) if (n.internalPath === '/admin/pengaduan?id=' + c.id) n.read = true
       c.result=reason;c.status='RESOLVED';c.resolvedBy=u.id
       record(i,'Admin mencatat hasil pemeriksaan pengaduan');notify(c.actor,i,'Hasil pemeriksaan pengaduan tersedia.')
       audit(u,'complaint_resolved','complaint',c.id,reason,'success',{reportId:i.id})
@@ -248,15 +260,23 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       allow(u.role==='admin')
       const mode=field(b.mode,'tindakan moderasi',40)
       const reason=field(b.reason,'alasan moderasi',500)
-      const category = MODERATION_CATEGORIES.some(cat => cat.id === b.category) ? b.category : i.moderationCategory || null
+      const category = moderationCategory(mode, b.category)
+      if (mode === 'unhide' && b.version != null) {
+        check(i.hiddenFromPublic && b.version === (i.reportVersion || 0), 'Laporan berubah. Buka kembali dan tinjau versi terbaru.', 409)
+      }
       if(mode==='hide'){ i.hiddenFromPublic=true; i.hiddenReason=reason; i.moderationCategory=category; record(i,'Laporan disembunyikan dari publik oleh admin') }
-      else if(mode==='unhide'){ i.hiddenFromPublic=false; i.hiddenReason=''; record(i,'Laporan ditampilkan kembali ke publik oleh admin') }
+      else if(mode==='unhide'){ i.hiddenFromPublic=false; i.hiddenReason=''; i.moderationCategory=category; record(i,'Laporan ditampilkan kembali ke publik oleh admin') }
       else if(mode==='restrict-claims'){ i.claimsRestricted=true; i.claimsRestrictedReason=reason; i.moderationCategory=category; record(i,'Penerimaan klaim baru dibatasi oleh admin') }
       else if(mode==='unrestrict-claims'){ i.claimsRestricted=false; i.claimsRestrictedReason=''; record(i,'Pembatasan klaim baru dicabut oleh admin') }
       else if(mode==='flag-physical-check'){ i.physicalCheckRequired=true; i.physicalCheckNote=reason; record(i,'Admin menandai barang perlu pemeriksaan fisik') }
       else if(mode==='clear-physical-check'){ i.physicalCheckRequired=false; i.physicalCheckNote=''; record(i,'Pemeriksaan fisik barang dinyatakan selesai oleh admin') }
       else check(false,'Mode moderasi tidak dikenal.',400)
-      notify(i.author,i,'Laporan Anda dimoderasi oleh admin (' + mode + ').')
+      if (mode === 'hide' || mode === 'unhide') {
+        for (const n of notices) {
+          if (n.item === i.id && n.eventType === 'report_revision') n.read = true
+        }
+      }
+      notify(i.author,i,moderationMessage(mode, reason), null, null, 'report_moderation')
       audit(u,'report_moderated','report',i.id,reason,'success',{mode,category})
       return
     }

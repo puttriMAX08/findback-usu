@@ -631,8 +631,9 @@ export function Notifications({ role, items = [], notices = [], unreadNotices = 
           </div>
           {groups.length > 0 ? groups.map(group => {
             const latest = group.entries[0]
-            const primaryPath = latest.internalPath || (group.item ? `/barang/${group.item.id}` : '/notifikasi')
-            const ctaLabel = latest.eventType === 'chat_message'
+            const canRevise = group.item?.hiddenFromPublic && group.item.editMode && latest.eventType === 'report_moderation'
+            const primaryPath = canRevise ? '/laporan/' + group.item.id + '/edit' : latest.internalPath || (group.item ? `/barang/${group.item.id}` : '/notifikasi')
+            const ctaLabel = canRevise ? 'Edit laporan' : latest.eventType === 'chat_message'
               ? 'Buka chat'
               : latest.internalPath?.startsWith('/klaim/')
                 ? 'Lihat klaim'
@@ -675,7 +676,7 @@ export function Notifications({ role, items = [], notices = [], unreadNotices = 
                     </ul>
                   )}
                 </div>
-                <Link className="msg-action-btn ntf-cta" to={primaryPath}>
+                <Link className="msg-action-btn ntf-cta" to={primaryPath} onClick={() => { if (!latest.read && latest.noticeId != null) markNotificationsRead(latest.noticeId) }}>
                   {ctaLabel} <ArrowUpRight size={13} />
                 </Link>
               </article>

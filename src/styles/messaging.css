@@ -1487,3 +1487,50 @@
     justify-content: center;
   }
 }
+
+/* Mediation uses the same conversation styles as ChatCenter. */
+.adm-conversation {
+  display: grid;
+  grid-template-columns: minmax(208px, 28%) minmax(0, 1fr);
+  background: var(--fb-msg-surface);
+  color: var(--fb-msg-text);
+  border: 1px solid var(--fb-msg-border);
+  border-radius: 12px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.adm-conversation aside { min-width: 0; border-right: 1px solid var(--fb-msg-border); }
+.adm-conversation aside h3 { margin: 0; padding: 16px; font-size: 14px; }
+.adm-party-list { max-height: 60vh; overflow: auto; }
+.adm-party-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--fb-msg-brand-soft);
+  color: var(--fb-msg-brand-ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+.adm-party-room { min-width: 0; display: flex; flex-direction: column; }
+.adm-party-room .msg-scroll { flex: none; height: clamp(260px, 43vh, 530px); background: var(--fb-msg-bg); }
+.adm-party-room .msg-bubble-row { flex: none; }
+.adm-party-room .msg-bubble { max-width: 100%; }
+.adm-party-room .msg-bubble-img { max-width: 100%; }
+.adm-party-room .is-note { align-self: center; align-items: center; }
+.adm-party-room .is-note .msg-bubble { background: #fff6db; color: #74450b; border: 1px dashed #ce9a45; border-radius: 10px; }
+.adm-party-room .msg-composer .adm-select { width: auto; max-width: 100%; font-size: 13px; }
+.adm-party-room .msg-composer .adm-input { width: 74px; }
+.adm-party-room .msg-composer label { margin: 0; font-size: 12px; }
+.adm-party-room .msg-compose-input { resize: vertical; margin: 0; }
+@container (max-width: 680px) {
+  .adm-conversation aside, .adm-party-room, .adm-conversation > .adm-empty { grid-column: 1 / -1; }
+  .adm-conversation aside { border: 0; border-bottom: 1px solid var(--fb-msg-border); }
+  .adm-party-list { display: flex; overflow-x: auto; }
+  .adm-party-list .msg-thread { flex: 0 0 min(215px, 85%); }
+  .adm-party-room .msg-scroll, .adm-party-room .msg-composer { padding: 10px; }
+  .adm-party-room .msg-bubble-row { max-width: 92%; }
+  .adm-party-room .msg-send-btn { padding: 0 9px; }
+}

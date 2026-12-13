@@ -86,6 +86,7 @@ function ReportForm({ role, item, items = [], type, create, act, staffOptions, c
   return (
       <form className="box report-form" onSubmit={submit}>
         <h1>{original ? 'Edit laporan' : role === 'staff' && found ? 'Catat barang temuan' : found ? 'Lapor barang temuan' : 'Lapor barang hilang'}</h1>
+        {original?.hiddenFromPublic && <p className="note"><strong>Pesan admin</strong> {original.hiddenReason}<br/>Setelah disimpan, perubahan akan dikirim ke admin untuk ditinjau. Laporan tetap tersembunyi sampai disetujui.</p>}
         {!fullEdit && <p className="note">Pada tahap ini, kamu dapat mengubah lokasi dan deskripsi publik.</p>}
         {linkedLostItem ? <p className="note">Terhubung ke laporan kehilangan <b>{linkedLostItem.name}</b> (#{linkedLostItem.id}). Detail barang dan lokasi awal sudah diisi otomatis—sesuaikan bila berbeda.</p>
           : (!original && linkedLostId && <p className="note">Terhubung ke laporan kehilangan #{linkedLostId}.</p>)}

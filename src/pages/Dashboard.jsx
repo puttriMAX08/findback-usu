@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Need } from '../components/Layout'
 import AdminShell from '../components/admin/AdminShell'
 import StaffWorkspace from './StaffWorkspace'
@@ -28,8 +29,11 @@ export function Admin({
   grantChatAccess, revokeChatAccess, sendCaseMessage, updateCaseRequestStatus, readCaseMessages,
   updateSystemSettings, resolveIdentityDispute, savePhotoModeration, act,
 }) {
-  const [section, setSection] = useState(initialSection)
+  const [params, setParams] = useSearchParams()
+  const evidenceId = Number(params.get('mediasi'))
+  const [section, setSection] = useState(evidenceId ? 'mediation' : initialSection)
   const [usersTabHint, setUsersTabHint] = useState('pending')
+  const [reportHint, setReportHint] = useState(null)
   const [feedback, setFeedback] = useState('')
 
   const mediationCount = items.filter(
@@ -40,10 +44,12 @@ export function Admin({
     0,
   )
   const openDisputesCount = identityDisputes.filter(d => d.status === 'OPEN').length
-  const pendingAccountsCount = registrations.filter(r => r.status === 'PENDING_APPROVAL').length
+  const pendingAccountsCount = registrations.filter(r => r.status === 'PENDING_APPROVAL' || r.status === 'PENDING_OTP').length
 
   function navigateSection(nextSection, hint) {
+    if (evidenceId && nextSection !== 'mediation') setParams({}, { replace: true })
     if (nextSection === 'users' && hint) setUsersTabHint(hint)
+    setReportHint(nextSection === 'reports' ? hint : null)
     setSection(nextSection)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -89,6 +95,9 @@ export function Admin({
 
         {section === 'reports' && (
           <AdminReportsSection
+            initialReportId={reportHint}
+            notices={notices}
+            markNotificationsRead={markNotificationsRead}
             items={items}
             catalog={catalog}
             act={act}
@@ -99,6 +108,8 @@ export function Admin({
 
         {section === 'mediation' && (
           <AdminMediationWorkspace
+            evidenceId={evidenceId}
+            rememberEvidence={id => setParams(id ? { mediasi: id } : {}, { replace: true })}
             items={items}
             chatGrants={adminData?.chatAccessGrants || []}
             caseMessages={adminData?.caseMessages || []}

@@ -21,17 +21,20 @@ export async function prepareJpeg(file) {
 }
 
 export default function PhotoInput({label,preview,onChange}) {
+  const [reading,setReading]=useState(false)
   const [error,setError]=useState('')
   const [localPreview,setLocalPreview]=useState('')
   const shown = localPreview || preview || ''
   return <label>{label}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e=>{
     const input=e.currentTarget,file=input.files[0]
     input.setCustomValidity('');setError('');setLocalPreview('');onChange(undefined)
+    setReading(Boolean(file))
     if(!file)return
     input.setCustomValidity('Foto sedang diproses.')
     try {
       const photo = await prepareJpeg(file)
       if(input.files[0]===file){setLocalPreview(photo);onChange(photo);input.setCustomValidity('')}
     } catch(e){if(input.files[0]===file){const message=e.message || 'Foto tidak dapat dibaca.';setError(message);input.setCustomValidity(message)}}
-  }}/>{error && <small role="alert">{error}</small>}{shown && <img className="upload-preview" src={shown} alt="Pratinjau foto"/>}</label>
+    finally {if(input.files[0]===file)setReading(false)}
+  }}/>{reading && <small className="fb-inline-loading" role="status">Menyiapkan foto…</small>}{error && <small role="alert">{error}</small>}{shown && <img className="upload-preview" src={shown} alt="Pratinjau foto"/>}</label>
 }

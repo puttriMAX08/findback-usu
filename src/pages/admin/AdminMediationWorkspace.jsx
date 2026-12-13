@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Scale, ExternalLink, Lock, MessageSquare, CheckCircle2, Clock,
-  AlertTriangle, Send, FileText, ShieldAlert, History,
+  AlertTriangle, Send, FileText, ShieldAlert, History, Paperclip, X,
 } from 'lucide-react'
 import { PageHeader, StatusBadge, EmptyState } from '../../components/admin/AdminPrimitives'
+import { readImageFile } from '../../components/chatImage'
 
 const REQ_STATUS_META = {
   WAITING: { label: 'Menunggu jawaban', tone: 'warning' },
@@ -14,6 +15,8 @@ const REQ_STATUS_META = {
 }
 
 export default function AdminMediationWorkspace({
+  evidenceId,
+  rememberEvidence,
   items = [],
   chatGrants = [],
   caseMessages = [],
@@ -29,8 +32,17 @@ export default function AdminMediationWorkspace({
     () => items.filter(i => !i.inArchive && (i.arbitration || i.claims.some(c => c.appeal) || i.handoverHeld)),
     [items],
   )
-  const [selectedId, setSelectedId] = useState(cases[0]?.id || null)
-  const [activeTab, setActiveTab] = useState('overview') // overview | evidence | comm | decision | history
+  const [selectedId, setSelectedId] = useState(evidenceId || cases[0]?.id || null)
+  const [activeTab, setTab] = useState(evidenceId ? 'evidence' : 'overview')
+  const caseRef = useRef(null)
+  const scrollRef = useRef(null)
+  function setActiveTab(tab) {
+    setTab(tab)
+    rememberEvidence(tab === 'evidence' ? selectedId : null)
+  }
+  useEffect(() => {
+    if (evidenceId) caseRef.current?.scrollIntoView({ block: 'start' })
+  }, [evidenceId])
   const [holdReason, setHoldReason] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -40,8 +52,27 @@ export default function AdminMediationWorkspace({
 
   // Case communication state (per party)
   const [selectedPartyId, setSelectedPartyId] = useState('')
-  const [commKind, setCommKind] = useState('admin_request') // admin_request | admin_message | internal_note
-  const [commText, setCommText] = useState('')
+  const [commKind, setCommKind] = useState('admin_message')
+  const [drafts, setDrafts] = useState({})
+  const draftKey = JSON.stringify([selectedId, selectedPartyId, commKind])
+  const { text: commText = '', attachment, reading, error } = drafts[draftKey] || {}
+  const imageInput = useRef(null)
+  function updateDraft(fields) {
+    setDrafts(prev => ({ ...prev, [draftKey]: { ...prev[draftKey], ...fields } }))
+  }
+
+  async function selectImage(event) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file || busy || reading) return
+    updateDraft({ reading: true, error: '', attachment: null })
+    try {
+      const photo = await readImageFile(file, 'case')
+      updateDraft({ attachment: photo, reading: false })
+    } catch (err) {
+      updateDraft({ reading: false, error: err instanceof DOMException ? 'Gambar tidak dapat dibaca.' : err.message })
+    }
+  }
   const [commDeadline, setCommDeadline] = useState(24)
 
   // Atomic mediation decision state
@@ -53,11 +84,11 @@ export default function AdminMediationWorkspace({
 
   useEffect(() => {
     if (selectedId && !cases.some(c => c.id === selectedId)) {
-      setSelectedId(cases[0]?.id || null)
-    } else if (!selectedId && cases.length > 0) {
+      setSelectedId(evidenceId ? null : cases[0]?.id || null)
+    } else if (!selectedId && cases.length > 0 && !evidenceId) {
       setSelectedId(cases[0].id)
     }
-  }, [cases, selectedId])
+  }, [cases, selectedId, evidenceId])
 
   const selected = cases.find(c => c.id === selectedId) || null
   const pendingClaims = useMemo(
@@ -96,8 +127,8 @@ export default function AdminMediationWorkspace({
   }, [selected])
 
   useEffect(() => {
-    if (parties.length > 0 && !parties.some(p => p.id === selectedPartyId)) {
-      setSelectedPartyId(parties[0].id)
+    if (!parties.some(p => p.id === selectedPartyId)) {
+      setSelectedPartyId(parties[0]?.id || '')
     }
   }, [parties, selectedPartyId])
 
@@ -117,6 +148,11 @@ export default function AdminMediationWorkspace({
     () => caseMsgsForSelected.filter(m => m.partyId === selectedPartyId),
     [caseMsgsForSelected, selectedPartyId],
   )
+  const party = parties.find(p => p.id === selectedPartyId)
+  useEffect(() => {
+    const log = scrollRef.current
+    if (log) log.scrollTop = log.scrollHeight
+  }, [activeTab, selectedId, selectedPartyId, partyMsgs.at(-1)?.id])
 
   useEffect(() => {
     if (activeTab === 'comm' && selected && selectedPartyId && readCaseMessages) {
@@ -172,8 +208,7 @@ export default function AdminMediationWorkspace({
 
   async function handleSendComm(e) {
     e.preventDefault()
-    if (!selected || !selectedPartyId || !commText.trim() || busy || !sendCaseMessage) return
-    const party = parties.find(p => p.id === selectedPartyId)
+    if (!selected || !party || (!commText.trim() && !attachment) || busy || reading || !sendCaseMessage) return
     setBusy(true)
     try {
       const ok = await sendCaseMessage(selected.id, {
@@ -181,10 +216,11 @@ export default function AdminMediationWorkspace({
         claimId: party?.claimId || null,
         kind: commKind,
         text: commText.trim(),
+        attachment: attachment?.dataUrl,
         deadlineHours: commKind === 'admin_request' ? Number(commDeadline) || 24 : undefined,
       })
       if (ok) {
-        setCommText('')
+        updateDraft({ text: '', attachment: null, error: '' })
         onFeedback(
           commKind === 'internal_note'
             ? 'Catatan internal Admin disimpan.'
@@ -334,8 +370,9 @@ export default function AdminMediationWorkspace({
         )}
       </section>
 
+      {evidenceId && !selected && <p role="status">Kasus ini sudah tidak ada di daftar mediasi aktif.</p>}
       {selected && (
-        <section className="adm-panel">
+        <section className="adm-panel" ref={caseRef} style={{ scrollMarginTop: 82 }}>
           {/* CASE HEADER */}
           <div className="adm-panel-head" style={{ flexWrap: 'wrap', gap: 12 }}>
             <div>
@@ -348,7 +385,7 @@ export default function AdminMediationWorkspace({
                 Penanggung jawab: <strong>{selected.keeper || '—'}</strong> · Lokasi: {selected.storage || selected.loc} · {selected.claims.length} pengaju ({pendingClaims.length} menunggu keputusan)
               </p>
             </div>
-            <Link className="adm-btn is-secondary is-sm" to={`/barang/${selected.id}`}>
+            <Link state={{ mediationId: selected.id }} className="adm-btn is-secondary is-sm" to={`/barang/${selected.id}`}>
               Detail barang <ExternalLink size={13} />
             </Link>
           </div>
@@ -478,12 +515,12 @@ export default function AdminMediationWorkspace({
                             <button
                               type="button"
                               className="adm-btn is-secondary is-sm"
-                              onClick={() => { setSelectedPartyId(c.claimantId); setActiveTab('comm') }}
+                              onClick={() => { setSelectedPartyId(c.claimantId); setCommKind('admin_request'); setActiveTab('comm') }}
                             >
                               <MessageSquare size={13} /> Minta keterangan
                             </button>
                           )}
-                          <Link className="adm-btn is-secondary is-sm" to={`/klaim/${selected.id}/chat?klaim=${c.id}`}>
+                          <Link state={{ mediationId: selected.id }} className="adm-btn is-secondary is-sm" to={`/klaim/${selected.id}/chat?klaim=${c.id}`}>
                             Buka berkas klaim <ExternalLink size={12} />
                           </Link>
                         </div>
@@ -529,7 +566,7 @@ export default function AdminMediationWorkspace({
                               <strong>{g.adminName}</strong> · Alasan: {g.reason} · Berakhir {new Date(g.expiresAt).toLocaleTimeString('id-ID')}
                             </div>
                             <div className="adm-row" style={{ gap: 6 }}>
-                              <Link className="adm-btn is-primary is-sm" to={`/klaim/${selected.id}/chat?klaim=${g.claimId}`}>Baca (Read-Only)</Link>
+                              <Link state={{ mediationId: selected.id }} className="adm-btn is-primary is-sm" to={`/klaim/${selected.id}/chat?klaim=${g.claimId}`}>Baca (Read-Only)</Link>
                               <button type="button" className="adm-btn is-secondary is-sm" onClick={() => revokeChatAccess(g.id, { reason: 'Pemeriksaan selesai' })}>Cabut Akses</button>
                             </div>
                           </div>
@@ -543,140 +580,122 @@ export default function AdminMediationWorkspace({
 
             {/* TAB 3: KOMUNIKASI KASUS 2-ARAH PER PIHAK */}
             {activeTab === 'comm' && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 0.35fr) 1fr', gap: 16, alignItems: 'start' }}>
-                <div className="adm-panel">
-                  <div className="adm-panel-head"><h2>Pihak Terlibat</h2></div>
-                  <div className="adm-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10 }}>
+              <div className="adm-conversation">
+                <aside aria-label="Pihak terlibat">
+                  <h3>Pihak terlibat</h3>
+                  <div className="adm-party-list">
                     {parties.map(p => {
                       const msgs = caseMsgsForSelected.filter(m => m.partyId === p.id)
                       const unread = msgs.filter(m => !m.readByAdmin).length
-                      const waiting = msgs.filter(m => m.kind === 'admin_request' && m.requestStatus === 'WAITING').length
-                      const active = p.id === selectedPartyId
+                      const last = msgs.at(-1)
+                      const waiting = msgs.some(m => m.requestStatus === 'WAITING')
                       return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setSelectedPartyId(p.id)}
-                          style={{
-                            textAlign: 'left',
-                            padding: '10px 12px',
-                            borderRadius: 8,
-                            border: `1px solid ${active ? 'var(--adm-brand)' : 'var(--adm-border)'}`,
-                            background: active ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
-                            cursor: 'pointer',
-                            color: 'inherit',
-                          }}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                            <strong style={{ fontSize: 13.5 }}>{p.name}</strong>
-                            {unread > 0 && <StatusBadge tone="success">{unread} baru</StatusBadge>}
-                          </div>
-                          <div style={{ fontSize: 12, color: 'var(--adm-muted)', marginTop: 2 }}>
-                            {p.roleLabel} {waiting > 0 ? `· ${waiting} menunggu jawab` : ''}
-                          </div>
+                        <button key={p.id} type="button" aria-pressed={p.id === selectedPartyId}
+                          className={'msg-thread' + (p.id === selectedPartyId ? ' is-active' : '')}
+                          onClick={() => { if (selectedPartyId !== p.id) setCommKind('admin_message'); setSelectedPartyId(p.id) }}>
+                          <span className="adm-party-avatar" aria-hidden="true">{p.name.slice(0, 1).toUpperCase()}</span>
+                          <span className="msg-thread-main">
+                            <span className="msg-thread-row">
+                              <strong className="msg-thread-peer">{p.name}</strong>
+                              {!!unread && <span className="msg-thread-badge">{unread}</span>}
+                            </span>
+                            <span className="msg-thread-item">{p.roleLabel}</span>
+                            <span className="msg-thread-preview">{waiting ? 'Menunggu jawaban' : last?.kind === 'internal_note' ? 'Catatan internal' : last?.text || (last?.attachment ? 'Foto' : 'Belum ada pesan')}</span>
+                          </span>
                         </button>
                       )
                     })}
                   </div>
-                </div>
-
-                <div className="adm-panel">
-                  <div className="adm-panel-head">
-                    <div>
-                      <h2>Percakapan Privat · {parties.find(p => p.id === selectedPartyId)?.name || 'Pilih pihak'}</h2>
-                      <p>Komunikasi ini bersifat privat antara Admin dan pihak terpilih saja. Pengaju pesaing tidak dapat melihat isi atau lampiran percakapan ini.</p>
-                    </div>
-                  </div>
-                  <div className="adm-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <div style={{ maxHeight: 360, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingRight: 4 }}>
-                      {partyMsgs.length === 0 ? (
-                        <EmptyState icon={MessageSquare} message="Belum ada komunikasi kasus dengan pihak ini." sub="Kirim permintaan keterangan resmi atau pesan kepada pihak ini di bawah." />
-                      ) : partyMsgs.map(m => {
-                        const isInternal = m.kind === 'internal_note'
-                        const isAdminMsg = m.senderRole === 'admin'
-                        const reqMeta = m.requestStatus ? (m.overdue ? { label: 'Melewati batas waktu', tone: 'danger' } : REQ_STATUS_META[m.requestStatus]) : null
+                </aside>
+                {!party ? <EmptyState message="Belum ada pihak yang dapat dihubungi" /> : (
+                  <section className="adm-party-room" aria-label="Percakapan mediasi">
+                    <header className="msg-room-head">
+                      <div className="msg-room-head-left">
+                        <span className="adm-party-avatar" aria-hidden="true">{party.name.slice(0, 1).toUpperCase()}</span>
+                        <div className="msg-room-meta">
+                          <h2>{party.name}</h2>
+                          <div className="msg-room-sub"><Lock size={12} /> Percakapan privat · {party.roleLabel}</div>
+                        </div>
+                      </div>
+                    </header>
+                    <div ref={scrollRef} className="msg-scroll" role="log" aria-label="Riwayat pesan mediasi">
+                      {!partyMsgs.length && <EmptyState icon={MessageSquare} message="Belum ada pesan" sub="Kirim pesan atau minta keterangan untuk kasus ini." />}
+                      {partyMsgs.map(m => {
+                        const internal = m.kind === 'internal_note'
+                        const mine = m.senderRole === 'admin'
+                        const status = m.overdue ? 'Melewati batas waktu' : REQ_STATUS_META[m.requestStatus]?.label
                         return (
-                          <div
-                            key={m.id}
-                            style={{
-                              padding: '10px 12px',
-                              borderRadius: 10,
-                              border: `1px solid ${isInternal ? 'rgba(245, 158, 11, 0.45)' : 'var(--adm-border)'}`,
-                              background: isInternal ? 'rgba(245, 158, 11, 0.08)' : isAdminMsg ? 'rgba(16, 185, 129, 0.07)' : 'var(--adm-surface)',
-                            }}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
-                              <div className="adm-row" style={{ gap: 6 }}>
-                                <strong style={{ fontSize: 13 }}>{m.senderName}</strong>
-                                {isInternal && <StatusBadge tone="warning">Catatan Internal Admin</StatusBadge>}
-                                {m.kind === 'admin_request' && <StatusBadge tone="info">Permintaan Keterangan</StatusBadge>}
-                                {reqMeta && <StatusBadge tone={reqMeta.tone}>{reqMeta.label}</StatusBadge>}
-                              </div>
-                              <small style={{ color: 'var(--adm-muted)' }}>{m.time}</small>
+                          <div key={m.id} className={'msg-bubble-row' + (internal ? ' is-note' : mine ? ' is-mine' : '')}>
+                            <div className="msg-bubble">
+                              {internal && <strong><Lock size={12} /> Catatan internal · Hanya admin</strong>}
+                              {m.kind === 'admin_request' && <strong>Permintaan keterangan · {status}</strong>}
+                              {m.text && <span style={{ whiteSpace: 'pre-wrap' }}>{m.text}</span>}
+                              {m.attachment && <img className="msg-bubble-img" src={m.attachment} alt="Lampiran tanggapan" />}
+                              {m.kind === 'admin_request' && m.deadlineAt && (
+                                <small><Clock size={12} /> Batas respons {new Date(m.deadlineAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</small>
+                              )}
+                              {m.kind === 'admin_request' && ['ANSWERED', 'WAITING'].includes(m.requestStatus) && (
+                                <div className="adm-row">
+                                  {m.requestStatus === 'ANSWERED' && (
+                                    <button type="button" className="adm-btn is-secondary is-sm" disabled={busy} onClick={() => handleMarkRequest(m.id, 'REVIEWED')}>
+                                      <CheckCircle2 size={13} /> Tandai sudah diperiksa
+                                    </button>
+                                  )}
+                                  <button type="button" className="adm-btn is-secondary is-sm" disabled={busy} onClick={() => handleMarkRequest(m.id, 'CANCELLED')}>Batalkan permintaan</button>
+                                </div>
+                              )}
                             </div>
-                            {m.text && <p style={{ margin: '4px 0', fontSize: 13.5, whiteSpace: 'pre-wrap' }}>{m.text}</p>}
-                            {m.attachment && (
-                              <img src={m.attachment} alt="Lampiran tanggapan" style={{ marginTop: 6, maxHeight: 180, borderRadius: 8, border: '1px solid var(--adm-border)', objectFit: 'contain' }} />
-                            )}
-                            {m.kind === 'admin_request' && m.deadlineAt && (
-                              <div style={{ fontSize: 12, color: 'var(--adm-muted)', marginTop: 4 }}>
-                                <Clock size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                                Batas respons: {new Date(m.deadlineAt).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                              </div>
-                            )}
-                            {m.kind === 'admin_request' && (m.requestStatus === 'ANSWERED' || m.requestStatus === 'WAITING') && (
-                              <div className="adm-row" style={{ gap: 6, marginTop: 8 }}>
-                                {m.requestStatus === 'ANSWERED' && (
-                                  <button type="button" className="adm-btn is-primary is-sm" disabled={busy} onClick={() => handleMarkRequest(m.id, 'REVIEWED')}>
-                                    <CheckCircle2 size={13} /> Tandai Sudah Diperiksa
-                                  </button>
-                                )}
-                                <button type="button" className="adm-btn is-secondary is-sm" disabled={busy} onClick={() => handleMarkRequest(m.id, 'CANCELLED')}>
-                                  Batalkan Permintaan
-                                </button>
-                              </div>
-                            )}
+                            <span className="msg-bubble-time">{m.senderName} · {m.time}{mine && !internal && m.readByUser ? ' · Dibaca' : ''}</span>
                           </div>
                         )
                       })}
                     </div>
-
-                    <form onSubmit={handleSendComm} style={{ borderTop: '1px solid var(--adm-border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <div className="adm-row" style={{ gap: 10, flexWrap: 'wrap' }}>
-                        <div className="adm-field" style={{ flex: '1 1 200px' }}>
-                          <label>Jenis komunikasi</label>
-                          <select className="adm-select" value={commKind} onChange={e => setCommKind(e.target.value)}>
-                            <option value="admin_request">Permintaan Keterangan Resmi (memerlukan jawaban)</option>
-                            <option value="admin_message">Pesan Resmi Admin</option>
-                            <option value="internal_note">Catatan Internal Admin (tidak dikirim ke pengguna)</option>
-                          </select>
-                        </div>
+                    <form className="msg-composer" onSubmit={handleSendComm} aria-busy={busy}>
+                      <div className="adm-row">
+                        <select aria-label="Jenis komunikasi" className="adm-select" value={commKind} onChange={e => setCommKind(e.target.value)}>
+                          <option value="admin_message">Pesan admin</option>
+                          <option value="admin_request">Permintaan keterangan resmi</option>
+                          <option value="internal_note">Catatan internal</option>
+                        </select>
                         {commKind === 'admin_request' && (
-                          <div className="adm-field" style={{ flex: '0 1 160px' }}>
-                            <label>Batas respons (jam)</label>
-                            <input className="adm-input" type="number" min={1} max={168} value={commDeadline} onChange={e => setCommDeadline(e.target.value)} />
-                          </div>
+                          <label className="adm-row">Batas respons
+                            <input className="adm-input" type="number" required min={1} max={168} value={commDeadline} onChange={e => setCommDeadline(e.target.value)} /> jam
+                          </label>
                         )}
+                        {commKind === 'internal_note' && <StatusBadge tone="warning">Hanya admin yang bisa membaca catatan ini</StatusBadge>}
                       </div>
-                      <div className="adm-field">
-                        <label>{commKind === 'internal_note' ? 'Catatan pemeriksaan internal' : 'Pertanyaan / pesan untuk pihak terpilih'}</label>
-                        <textarea
-                          className="adm-input"
-                          rows={3}
-                          value={commText}
-                          onChange={e => setCommText(e.target.value)}
-                          placeholder={commKind === 'admin_request' ? 'Contoh: Mohon jelaskan isi spesifik di dalam barang atau lampirkan bukti pendukung kepemilikan.' : 'Tulis pesan…'}
-                          required
-                        />
-                      </div>
-                      <div className="adm-row" style={{ justifyContent: 'flex-end' }}>
-                        <button className="adm-btn is-primary is-sm" disabled={busy || !commText.trim() || !selectedPartyId}>
-                          <Send size={13} /> {commKind === 'internal_note' ? 'Simpan Catatan Internal' : commKind === 'admin_request' ? 'Kirim Permintaan Keterangan' : 'Kirim Pesan Resmi'}
+                      {reading && <small role="status" className="fb-inline-loading">Menyiapkan gambar…</small>}
+                      {error && <div role="alert" className="msg-error-line">{error}</div>}
+                      {attachment && (
+                        <div className="msg-attach-preview">
+                          <img src={attachment.dataUrl} alt="Pratinjau lampiran" />
+                          <span>{attachment.name}</span>
+                          <button type="button" className="msg-icon-btn" aria-label="Hapus lampiran" disabled={busy}
+                            onClick={() => updateDraft({ attachment: null })}><X size={16} /></button>
+                        </div>
+                      )}
+                      <div className="msg-compose-bar">
+                        <input key={draftKey} ref={imageInput} type="file" hidden style={{ display: 'none' }}
+                          accept="image/jpeg,image/png,image/webp" onChange={selectImage} />
+                        <button type="button" className="msg-icon-btn" aria-label="Lampirkan gambar"
+                          title="Lampirkan JPG, PNG, atau WebP hingga 5 MB" disabled={busy || reading}
+                          onClick={() => imageInput.current?.click()}><Paperclip size={17} /></button>
+                        <textarea className="msg-compose-input" rows={2} maxLength={1000} required={!attachment} disabled={busy}
+                          aria-label="Isi pesan" value={commText} onChange={e => updateDraft({ text: e.target.value })}
+                          placeholder={commKind === 'internal_note' ? 'Tulis catatan internal…' : commKind === 'admin_request' ? 'Keterangan apa yang diperlukan?' : 'Tulis pesan…'}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                              e.preventDefault()
+                              e.currentTarget.form.requestSubmit()
+                            }
+                          }} />
+                        <button className="msg-send-btn" disabled={busy || reading || (!commText.trim() && !attachment)}>
+                          {commKind === 'internal_note' ? <><Lock size={15} /> Simpan</> : <><Send size={15} /> Kirim</>}
                         </button>
                       </div>
                     </form>
-                  </div>
-                </div>
+                  </section>
+                )}
               </div>
             )}
 

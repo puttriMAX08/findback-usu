@@ -34,6 +34,13 @@ test('PostgreSQL HTTP: laporan, penitipan, pemeriksaan, mediasi dan serah terima
     server = null
   }
 
+  // Direct SQL bypasses cache invalidation and the scheduled deadline sweep.
+  async function changeTime(sql, params) {
+    await db.query(sql, params)
+    await stop()
+    await start()
+  }
+
   async function call(owner, path, method = 'GET', body, expected = 200) {
     const response = await new Promise((resolve, reject) => {
       const req = http.request({ socketPath, path, method, agent: false,
@@ -74,6 +81,7 @@ test('PostgreSQL HTTP: laporan, penitipan, pemeriksaan, mediasi dan serah terima
     assert.equal((await snapshot('mahasiswa')).user.status, 'NEEDS_REVISION')
     await call('mahasiswa', '/profile/resubmit', 'POST', { name: 'Mahasiswa Uji Baru' })
     await call('admin', `/admin/registrations/${registration.accountId}/review`, 'POST', { decision: 'approve', reason: 'Identitas sesuai' })
+    assert.ok((await snapshot('admin')).notices.filter(n => n.eventType === 'admin_registration_queue').every(n => n.read))
     await call('mahasiswa', '/profile/update', 'POST', { displayName: 'Nama tampilan' })
     await call('mahasiswa', '/profile/update', 'POST', { email: 'langsung@findback.test' }, 403)
     assert.equal((await snapshot('mahasiswa')).user.displayName, 'Nama tampilan')
@@ -84,12 +92,22 @@ test('PostgreSQL HTTP: laporan, penitipan, pemeriksaan, mediasi dan serah terima
     const { id: lost } = await report('nia', 'hilang')
     const { id: rivalLost } = await report('bima', 'hilang')
     const { id: selfFound } = await report('nia', 'hilang', { name: 'Buku catatan' })
-    await db.query("UPDATE reports SET last_activity_at = now() - interval '31 days' WHERE id = $1", [selfFound])
+    await changeTime("UPDATE reports SET last_activity_at = now() - interval '31 days' WHERE id = $1", [selfFound])
     assert.equal((await item('nia', selfFound)).inactive, true)
     await action('nia', selfFound, 'still-lost')
     await action('nia', selfFound, 'found-elsewhere')
     assert.equal((await item('nia', selfFound)).resolution.method, 'self_found')
     const { id: cancelled } = await report('nia', 'hilang', { name: 'Dompet lain' })
+    await action('admin', cancelled, 'moderate-report', { mode: 'hide', reason: 'Hapus nomor pribadi', category: 'info_sensitif' })
+    assert.match((await snapshot('nia')).notices[0].text, /Hapus nomor pribadi/)
+    await action('nia', cancelled, 'edit-report', { version: 0, desc: 'Tanpa nomor pribadi' })
+    assert.equal(await item(null, cancelled), undefined)
+    const revision = (await snapshot('admin')).notices.find(n => n.eventType === 'report_revision')
+    assert.equal(revision.item, cancelled)
+    await call('admin', '/notifications/read', 'POST', { notificationId: revision.noticeId }, 204)
+    assert.ok((await snapshot('admin')).notices.find(n => n.noticeId === revision.noticeId).read)
+    await action('admin', cancelled, 'moderate-report', { mode: 'unhide', reason: 'Sudah sesuai', category: 'sudah_diperbaiki', version: 1 })
+    assert.equal((await item(null, cancelled)).desc, 'Tanpa nomor pribadi')
     await action('nia', cancelled, 'cancel-report')
     assert.equal(await item(null, cancelled), undefined)
 
@@ -114,7 +132,7 @@ test('PostgreSQL HTTP: laporan, penitipan, pemeriksaan, mediasi dan serah terima
     await action('ari', found, 'cancel-deposit')
     await action('ari', found, 'deposit', { to: 'satpam' })
     const expiredDeposit = (await item('ari', found)).deposit
-    await db.query("UPDATE deposits SET expires_at = now() - interval '1 minute' WHERE report_id = $1 AND state = 'pending'", [found])
+    await changeTime("UPDATE deposits SET expires_at = now() - interval '1 minute' WHERE report_id = $1 AND state = 'pending'", [found])
     assert.equal((await item('ari', found)).depositExpired, true)
     assert.match((await action('satpam', found, 'receive', { code: expiredDeposit }, 409)).error, /kedaluwarsa/)
     await action('ari', found, 'cancel-deposit')
@@ -159,7 +177,7 @@ test('PostgreSQL HTTP: laporan, penitipan, pemeriksaan, mediasi dan serah terima
     await action('bima', noClaim, 'claim', { evidence: 'Tali serupa' })
     const toCancel = (await item('bima', noClaim)).claims[0].id
     for (const [hours, threshold] of [[25, 24], [49, 48], [73, 72]]) {
-      await db.query("UPDATE claims SET waiting_since = now() - $2::int * interval '1 hour' WHERE id = $1", [toCancel, hours])
+      await changeTime("UPDATE claims SET waiting_since = now() - $2::int * interval '1 hour' WHERE id = $1", [toCancel, hours])
       const overdue = (await item('admin', noClaim))
       assert.equal(overdue.arbitration, threshold === 72)
       const reminder = await db.query('SELECT reminder_hours FROM claims WHERE id = $1', [toCancel])
@@ -175,6 +193,11 @@ test('PostgreSQL HTTP: laporan, penitipan, pemeriksaan, mediasi dan serah terima
     const winner = claims.find(claim => claim.claimantId === 'nia').id
     const rival = claims.find(claim => claim.claimantId === 'bima').id
     await call('admin', `/cases/${found}/messages`, 'POST', { partyId: 'nia', claimId: rival, text: 'Berkas salah' }, 400)
+    const attachment = 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+    const photo = await call('admin', `/cases/${found}/messages`, 'POST', { partyId: 'nia', attachment }, 201)
+    const casePhotos = async actor => (await snapshot(actor)).caseThreads.flatMap(t => t.messages).filter(m => m.id === photo.id)
+    assert.equal((await casePhotos('nia'))[0].attachment, attachment)
+    assert.deepEqual(await casePhotos('bima'), [])
     const caseRequest = await call('admin', `/cases/${found}/messages`, 'POST', { partyId: 'nia', claimId: winner, kind: 'admin_request', text: 'Mohon perjelas bukti' }, 201)
     await call('bima', `/cases/${found}/messages`, 'POST', { replyToId: caseRequest.id, text: 'Permintaan untuk peserta lain' }, 404)
     await call('nia', `/cases/${found}/messages`, 'POST', { replyToId: caseRequest.id, text: 'Nomor seri tertera pada bukti' }, 201)
@@ -193,7 +216,7 @@ test('PostgreSQL HTTP: laporan, penitipan, pemeriksaan, mediasi dan serah terima
     await action('bima', found, 'appeal', { claim: rival, reason: 'Ada bukti tambahan' })
     assert.equal((await item('nia', found)).claims[0].state, 'Menunggu')
     await decide()
-    await db.query("UPDATE claims SET appeal_until = now() - interval '1 minute' WHERE id = $1", [winner])
+    await changeTime("UPDATE claims SET appeal_until = now() - interval '1 minute' WHERE id = $1", [winner])
     await action('nia', found, 'accept', { claim: winner })
     assert.equal((await item('nia', found)).returned, false)
     await action('satpam', found, 'staff-physical-check', { outcome: 'missing', note: 'Tidak ada di rak' })
@@ -204,7 +227,7 @@ test('PostgreSQL HTTP: laporan, penitipan, pemeriksaan, mediasi dan serah terima
     await action('nia', found, 'accept', { claim: winner })
     let pickup = (await item('nia', found)).claims[0].code
     assert.equal((await item('admin', found)).claims.find(claim => claim.id === winner).code, undefined)
-    await db.query("UPDATE handovers SET expires_at = now() - interval '1 minute' WHERE claim_id = $1", [winner])
+    await changeTime("UPDATE handovers SET expires_at = now() - interval '1 minute' WHERE claim_id = $1", [winner])
     assert.match((await action('satpam', found, 'handover', { claim: winner, code: pickup }, 409)).error, /kedaluwarsa/)
     await action('nia', found, 'renew', { claim: winner })
     assert.notEqual((await item('nia', found)).claims[0].code, pickup)
