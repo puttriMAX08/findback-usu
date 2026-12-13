@@ -1,6 +1,7 @@
 import PhotoInput from '../components/PhotoInput'
 import { ItemArt } from '../components/ItemCard'
 import ClaimConversation from '../components/ClaimConversation'
+import { ProgressStepper, TrackingBadge, TransactionHoldBanner } from '../components/TrackingWidgets'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -39,17 +40,6 @@ export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
   const closed = item.status === 'Dikembalikan'
   const isAdmin = role === 'admin'
 
-  // Backend-driven progress stage (never fakes normal progress when held/disputed)
-  const stageIndex = closed
-    ? 4
-    : (claim.state === 'Disetujui' && !item.handoverHeld)
-      ? 3
-      : claim.state === 'Ditolak'
-        ? 2
-        : 1
-  const isDisputedOrHeld = Boolean(item.handoverHeld || item.arbitration)
-  const steps = ['1. Pengajuan', '2. Verifikasi', '3. Keputusan', '4. Serah Terima', '5. Selesai']
-
   async function decide(action) {
     if (await act(id, action, { claim: claim.id, reason, version: claim.version })) setReason('')
   }
@@ -67,11 +57,13 @@ export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
   }
 
   return <div className="box narrow case-file">
-    <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+    <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
       <div>
-        <small className="eyebrow">{claim.state}{isDisputedOrHeld ? ' · Mediasi / Ditahan' : ''}</small>
-        <h1 style={{ margin: '2px 0 4px' }}>Detail &amp; Verifikasi Klaim</h1>
-        <p className="meta" style={{ margin: 0 }}>
+        <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+          <h1 style={{ margin: 0 }}>Detail &amp; Verifikasi Klaim</h1>
+          <TrackingBadge tone={claim.claimStatus?.tone || 'info'}>{claim.claimStatus?.label || claim.state}</TrackingBadge>
+        </div>
+        <p className="meta" style={{ margin: '4px 0 0' }}>
           Barang: <Link to={'/barang/' + id}><b>{item.name}</b></Link>
           {item.keeper ? ` · Penanggung jawab: ${item.keeper}` : ''}
         </p>
@@ -81,18 +73,15 @@ export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
       )}
     </div>
 
-    <div className="clm-progress" aria-label="Tahapan proses klaim">
-      {steps.map((label, idx) => {
-        const cls = idx < stageIndex
-          ? 'clm-step is-done'
-          : idx === stageIndex
-            ? (isDisputedOrHeld && !closed ? 'clm-step is-held' : 'clm-step is-current')
-            : 'clm-step'
-        return <div key={label} className={cls}>{label}</div>
-      })}
+    <div style={{ marginBottom: 14 }}>
+      <TransactionHoldBanner item={item} />
     </div>
 
-    {item.handoverHeld && <p className="notice-error">Serah terima sedang ditahan oleh admin: {item.handoverHoldReason}</p>}
+    {claim.claimSteps && (
+      <div style={{ marginBottom: 16 }}>
+        <ProgressStepper title="Tahapan Klaim" steps={claim.claimSteps} />
+      </div>
+    )}
     <div className="photo-compare">
       <div className="photo-card"><small className="eyebrow">Foto barang</small>{item.photo ? <img className="evidence-photo" src={item.photo} alt={'Foto barang ' + item.name}/> : <ItemArt item={item}/>}</div>
       <div className="photo-card"><small className="eyebrow">Foto bukti pengaju</small>{claim.attachment ? <img className="evidence-photo" src={claim.attachment} alt="Foto bukti kepemilikan"/> : <p className="meta">Pengaju tidak melampirkan foto bukti.</p>}</div>

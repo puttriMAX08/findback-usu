@@ -7,6 +7,7 @@ import { IDENTITY_TYPES, REQUESTABLE_ROLES, accountStatus, isAccountActive, isRe
 import { PREFERENCE_EVENTS } from '../config/waTemplates.js'
 import { isDevOutboxEnabled } from './whatsappProvider.js'
 import { MODERATION_CATEGORIES, COMPLAINT_CATEGORIES, SETTINGS_META, resolveSettings } from '../config/settings.js'
+import { buildReportTracking, buildClaimTracking } from './tracking.js'
 
 const recommendationScore = 40
 export const matchNoticeScore = 60
@@ -100,9 +101,10 @@ export function createReportQueries({
     const contactPeer = contactAccount?.active ? publicUser(contactAccount) : null
     const unitInfo = serviceById.get(i.serviceUnitId || i.target || i.custodian) || services[i.target || i.custodian]
     const now = Date.now()
+    const tracking = buildReportTracking(i, { items, accounts, unitInfo, user: u, isAdmin, holds, reviewer, now })
 
     return {
-      id, type, name, cat, color, loc, date, dateLabel: dateLabel(date, today), desc, log,
+      id, type, name, cat, color, loc, date, dateLabel: dateLabel(date, today), desc, log, tracking,
       linkedLost: linked && canSeeReport(linked, u) ? linkedLost : undefined,
       photo, related, contactPeer,
       cancelled: !!i.cancelled,
@@ -159,11 +161,14 @@ export function createReportQueries({
         const activeGrant = isAdmin && hasActiveChatGrant(u, i, c, chatAccessGrants, now)
           ? chatAccessGrants.find(g => g.adminId === u.id && g.claimId === c.id && g.reportId === i.id && !g.revokedAt && g.expiresAt > now)
           : null
+        const claimTracking = buildClaimTracking(i, c, now)
         return {
           id: c.id,
           mine: c.actor === me,
           claimantName: isAdmin ? (accounts.get(c.actor)?.name || c.actor) : undefined,
           state: c.state,
+          claimStatus: claimTracking.claimStatus,
+          claimSteps: claimTracking.steps,
           waitSince: c.waitSince,
           waitUntil: c.waitUntil,
           reminder: c.reminder || 0,
