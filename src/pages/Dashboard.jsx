@@ -3,9 +3,9 @@ import { Need } from '../components/Layout'
 import AdminShell from '../components/admin/AdminShell'
 import StaffWorkspace from './StaffWorkspace'
 import AdminOverview from './admin/AdminOverview'
+import AdminMediationWorkspace from './admin/AdminMediationWorkspace'
 import {
   AdminReportsSection,
-  AdminMediationSection,
   AdminComplaintsSection,
   AdminUsersSection,
   AdminServicesSection,
@@ -25,7 +25,8 @@ export function Admin({
   reviewRegistration, adminAccountAction, assignStaffService,
   reviewDataChangeRequest, reviewRecoveryRequest,
   createFacultyService, updateFacultyService, toggleFacultyService, deleteFacultyService,
-  revokeChatAccess, updateSystemSettings, resolveIdentityDispute, savePhotoModeration, act,
+  grantChatAccess, revokeChatAccess, sendCaseMessage, updateCaseRequestStatus, readCaseMessages,
+  updateSystemSettings, resolveIdentityDispute, savePhotoModeration, act,
 }) {
   const [section, setSection] = useState(initialSection)
   const [usersTabHint, setUsersTabHint] = useState('pending')
@@ -97,11 +98,16 @@ export function Admin({
         )}
 
         {section === 'mediation' && (
-          <AdminMediationSection
+          <AdminMediationWorkspace
             items={items}
             chatGrants={adminData?.chatAccessGrants || []}
+            caseMessages={adminData?.caseMessages || []}
             act={act}
+            grantChatAccess={grantChatAccess}
             revokeChatAccess={revokeChatAccess}
+            sendCaseMessage={sendCaseMessage}
+            updateCaseRequestStatus={updateCaseRequestStatus}
+            readCaseMessages={readCaseMessages}
             onFeedback={setFeedback}
           />
         )}

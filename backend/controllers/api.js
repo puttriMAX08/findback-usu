@@ -170,5 +170,14 @@ export function createPrivateControllers(store) {
     async restoreMatch(req, res) {
       res.json(await store.restoreMatch(req.actor, req.body || {}))
     },
+    async sendCaseMessage(req, res) {
+      res.status(201).json(await store.sendCaseMessage(req.actor, req.params.reportId, req.body || {}))
+    },
+    async updateCaseRequestStatus(req, res) {
+      res.json(await store.updateCaseRequestStatus(req.actor, req.params.reportId, req.params.messageId, req.body || {}))
+    },
+    async readCaseMessages(req, res) {
+      res.json(await store.readCaseMessages(req.actor, req.params.reportId, req.body || {}))
+    },
   }
 }

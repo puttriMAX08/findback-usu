@@ -21,6 +21,7 @@ const files = [
   '007_m2_whatsapp_notifications.sql',
   '008_admin_governance.sql',
   '008_direct_chats_per_item.sql',
+  '009_case_communications.sql',
   ...(withSeed ? ['002_seed.sql'] : []),
 ]
 

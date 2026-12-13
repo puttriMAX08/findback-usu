@@ -56,5 +56,8 @@ export function createPrivateRoutes(store) {
   routes.post('/chats/:peerId/read', controller.readDirectChat)
   routes.post('/matches/dismiss', controller.dismissMatch)
   routes.post('/matches/restore', controller.restoreMatch)
+  routes.post('/cases/:reportId/messages', controller.sendCaseMessage)
+  routes.post('/cases/:reportId/requests/:messageId/status', controller.updateCaseRequestStatus)
+  routes.post('/cases/:reportId/read', controller.readCaseMessages)
   return routes
 }

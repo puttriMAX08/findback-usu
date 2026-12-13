@@ -29,6 +29,7 @@ export function createReportQueries({
   auditLogs = [],
   systemSettings = {},
   dismissedMatches = new Set(),
+  caseMessages = [],
 }) {
   const settings = resolveSettings(systemSettings)
   const activeServicesList = facultyServices && facultyServices.length
@@ -274,7 +275,33 @@ export function createReportQueries({
       .filter(Boolean)
       .sort((a, b) => (b.unread - a.unread) || (b.messages.length - a.messages.length)) : []
 
+    const myCaseThreads = u && !isAdmin ? (() => {
+      const byReport = new Map()
+      const nowMs = Date.now()
+      for (const m of caseMessages) {
+        if (m.partyId !== u.id || m.kind === 'internal_note') continue
+        if (!byReport.has(m.reportId)) byReport.set(m.reportId, [])
+        byReport.get(m.reportId).push({
+          ...m,
+          mine: m.senderId === u.id,
+          overdue: Boolean(m.kind === 'admin_request' && m.requestStatus === 'WAITING' && m.deadlineAt && nowMs > m.deadlineAt),
+        })
+      }
+      return [...byReport.entries()].map(([reportId, msgs]) => {
+        const rep = items.find(x => x.id === reportId)
+        return {
+          reportId,
+          itemName: rep?.name || `Laporan #${reportId}`,
+          partyId: u.id,
+          unread: msgs.filter(m => !m.readByUser).length,
+          openRequests: msgs.filter(m => m.kind === 'admin_request' && m.requestStatus === 'WAITING').length,
+          messages: msgs,
+        }
+      }).sort((a, b) => (b.unread - a.unread) || (b.openRequests - a.openRequests))
+    })() : []
+
     const chatUnread = myDirectChats.reduce((sum, chat) => sum + chat.unread, 0) +
+      myCaseThreads.reduce((sum, ct) => sum + ct.unread, 0) +
       itemViews.reduce((sum, item) => sum + item.claims.reduce((s, c) => s + (c.unread || 0), 0), 0)
 
     const allAccounts = [...accounts.values()]
@@ -410,6 +437,12 @@ export function createReportQueries({
         recoveryRequests: recoveryRequests.slice(0, 100).map(({ id, accountId, accountName, identityNumber, email, note, status, reviewReason, tokenExpiresAt, createdAt }) => ({
           id, accountId, accountName, identityNumber, email, note, status, reviewReason, tokenExpiresAt, createdAt,
         })),
+        caseMessages: caseMessages.map(m => ({
+          ...m,
+          partyName: accounts.get(m.partyId)?.name || m.partyId,
+          partyRole: accounts.get(m.partyId)?.role || 'user',
+          overdue: Boolean(m.kind === 'admin_request' && m.requestStatus === 'WAITING' && m.deadlineAt && now > m.deadlineAt),
+        })),
       }
     }
 
@@ -427,6 +460,7 @@ export function createReportQueries({
       user: u ? selfUser(u) : null,
       items: itemViews,
       directChats: myDirectChats,
+      caseThreads: myCaseThreads,
       chatUnread,
       unreadNotices,
       notificationPrefs: myNotificationPrefs,

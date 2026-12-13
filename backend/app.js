@@ -18,6 +18,10 @@ export function createApi(store = createPgStore()) {
     if (error.type === 'entity.too.large') return res.status(413).json({ error: chatImageSizeError })
     next(error)
   })
+  api.post('/cases/:reportId/messages', requireActor, express.json({ limit: '4mb' }), (error, req, res, next) => {
+    if (error.type === 'entity.too.large') return res.status(413).json({ error: chatImageSizeError })
+    next(error)
+  })
   api.use(express.json({ limit: '220kb' }))
   api.use(createPublicRoutes(store))
   api.use(requireActor, createPrivateRoutes(store))
