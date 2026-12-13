@@ -2078,8 +2078,8 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const [participantA, participantB] = u.id < peerId ? [u.id, peerId] : [peerId, u.id]
 
       let chatRes = await client.query(
-        'SELECT id, item_id FROM direct_chats WHERE participant_a = $1 AND participant_b = $2 FOR UPDATE',
-        [participantA, participantB],
+        'SELECT id, item_id FROM direct_chats WHERE participant_a = $1 AND participant_b = $2 AND item_id = $3 FOR UPDATE',
+        [participantA, participantB, itemId],
       )
       let chatId
       if (chatRes.rowCount === 0) {
@@ -2092,9 +2092,6 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         )
       } else {
         chatId = chatRes.rows[0].id
-        if (itemId && !chatRes.rows[0].item_id) {
-          await client.query('UPDATE direct_chats SET item_id = $2 WHERE id = $1', [chatId, itemId])
-        }
       }
 
       const msgId = randomUUID()
@@ -2111,15 +2108,17 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const directChatPath = `/chat?akun=${u.id}&barang=${itemId}`
       await upsertChatNotice(client, peerId, itemId, rep.name, u.name, directChatPath)
 
-      const peerWa = await client.query('SELECT whatsapp FROM accounts WHERE id = $1', [peerId])
-      if (peerWa.rows[0]?.whatsapp) {
-        await outbox.enqueue({
-          recipientId: peerId,
-          whatsapp: peerWa.rows[0].whatsapp,
-          eventType: 'chat_message',
-          params: [`barang ${rep.name}`],
-          internalPath: directChatPath,
-        }, client)
+      if (process.env.ENABLE_WHATSAPP_NOTIFICATIONS === 'true') {
+        const peerWa = await client.query('SELECT whatsapp FROM accounts WHERE id = $1', [peerId])
+        if (peerWa.rows[0]?.whatsapp) {
+          await outbox.enqueue({
+            recipientId: peerId,
+            whatsapp: peerWa.rows[0].whatsapp,
+            eventType: 'chat_message',
+            params: [`barang ${rep.name}`],
+            internalPath: directChatPath,
+          }, client)
+        }
       }
 
       return {
@@ -2134,18 +2133,25 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     allow(personal(u) && isAccountActive(u))
     if (!peerId || peerId === u.id) return
     const [participantA, participantB] = u.id < peerId ? [u.id, peerId] : [peerId, u.id]
-    const chatRes = await pool.query(
-      'SELECT id, item_id FROM direct_chats WHERE participant_a = $1 AND participant_b = $2',
-      [participantA, participantB],
-    )
+    const requestedItemId = b.itemId ? Number(b.itemId) : null
+    const chatRes = requestedItemId
+      ? await pool.query(
+          'SELECT id, item_id FROM direct_chats WHERE participant_a = $1 AND participant_b = $2 AND item_id = $3',
+          [participantA, participantB, requestedItemId],
+        )
+      : await pool.query(
+          'SELECT id, item_id FROM direct_chats WHERE participant_a = $1 AND participant_b = $2',
+          [participantA, participantB],
+        )
     if (chatRes.rowCount === 0) return
-    const chatId = chatRes.rows[0].id
-    const resolvedItemId = Number(b.itemId) || chatRes.rows[0].item_id
-    const countRes = await pool.query('SELECT count(*)::int AS total FROM direct_messages WHERE chat_id = $1', [chatId])
     const readCol = u.id === participantA ? 'last_read_a' : 'last_read_b'
-    await pool.query(`UPDATE direct_chats SET ${readCol} = $2 WHERE id = $1`, [chatId, countRes.rows[0].total])
-    if (resolvedItemId) {
-      await markChatNoticesRead(pool, u.id, `/chat?akun=${peerId}&barang=${resolvedItemId}`)
+    for (const row of chatRes.rows) {
+      const countRes = await pool.query('SELECT count(*)::int AS total FROM direct_messages WHERE chat_id = $1', [row.id])
+      await pool.query(`UPDATE direct_chats SET ${readCol} = $2 WHERE id = $1`, [row.id, countRes.rows[0].total])
+      const resolvedItemId = requestedItemId || row.item_id
+      if (resolvedItemId) {
+        await markChatNoticesRead(pool, u.id, `/chat?akun=${peerId}&barang=${resolvedItemId}`)
+      }
     }
   }
 
