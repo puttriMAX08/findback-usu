@@ -82,6 +82,8 @@ export function useBackend() {
   return {
     ...data,
     items: data?.items || [],
+    matches: data?.matches || [],
+    dismissedMatches: data?.dismissedMatches || [],
     registrations: data?.registrations || [],
     identityDisputes: data?.identityDisputes || [],
     directChats: data?.directChats || [],
@@ -122,5 +124,7 @@ export function useBackend() {
     resolveIdentityDispute: (id, body) => mutate(() => request('/admin/identity-disputes/' + id + '/resolve', { method: 'POST', body })),
     sendDirectMessage: (peerId, body) => mutate(() => request('/chats/' + peerId + '/messages', { method: 'POST', body })),
     readDirectChat: (peerId, itemId) => request('/chats/' + peerId + '/read', { method: 'POST', body: { itemId } }).then(() => refresh()).catch(() => {}),
+    dismissMatch: (lostId, foundId) => mutate(() => request('/matches/dismiss', { method: 'POST', body: { lostId, foundId } })),
+    restoreMatch: (lostId, foundId) => mutate(() => request('/matches/restore', { method: 'POST', body: { lostId, foundId } })),
   }
 }

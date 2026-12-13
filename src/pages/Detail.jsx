@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
-import { MapPin, Calendar, Lock } from 'lucide-react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { MapPin, Calendar, Lock, Sparkles, X, RotateCcw } from 'lucide-react'
 import { ItemArt } from '../components/ItemCard'
 import ReportActions from '../components/ReportActions'
 import {
@@ -45,15 +45,23 @@ function StorageLocationForm({ id, locations, act }) {
   </form>
 }
 
-export default function Detail({ items, role, act, staffOptions, catalog }) {
-  const { id } = useParams(), it = items.find(i => i.id == id)
+export default function Detail({ items, matches = [], dismissedMatches = [], dismissMatch, restoreMatch, role, act, staffOptions, catalog }) {
+  const { id } = useParams(), [searchParams] = useSearchParams(), it = items.find(i => i.id == id)
+  const dariHilang = searchParams.get('dariHilang')
   const [confirmFound, setConfirmFound] = useState(false)
   const [busyFound, setBusyFound] = useState(false)
+  const [busyMatch, setBusyMatch] = useState('')
   if (!it) return <p>Barang tidak ditemukan.</p>
 
   const approvedClaim = it.status !== 'Dikembalikan' && it.claims.find(c => c.state === 'Disetujui' && (c.mine || it.holds))
   const trk = it.tracking
   const reportStatus = trk?.reportStatus || { label: it.status, tone: 'info' }
+  const myMatches = it.type === 'hilang' && it.owner === 'saya' && !it.returned && !it.cancelled
+    ? matches.filter(m => m.lost === it.id)
+    : []
+  const myDismissed = it.type === 'hilang' && it.owner === 'saya' && !it.returned && !it.cancelled
+    ? dismissedMatches.filter(m => m.lost === it.id)
+    : []
 
   async function markFoundElsewhere() {
     setBusyFound(true)
@@ -105,7 +113,7 @@ export default function Detail({ items, role, act, staffOptions, catalog }) {
           <div className="box" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <NextActionPanel nextAction={trk?.nextAction}>
               {approvedClaim && !it.handoverHeld && <Link className="btn" to={'/serah-terima/' + id}>Lanjut ke serah terima</Link>}
-              {it.canClaim && <Link className="btn" to={'/klaim/' + id}>Ajukan klaim</Link>}
+              {it.canClaim && <Link className="btn" to={dariHilang ? '/klaim/' + id + '?hilang=' + encodeURIComponent(dariHilang) : '/klaim/' + id}>Ajukan klaim</Link>}
               {!role && it.type === 'temuan' && it.status !== 'Dikembalikan' && <Link className="btn" to={'/masuk?next=' + encodeURIComponent('/klaim/' + id)}>Masuk untuk klaim</Link>}
               {it.type === 'hilang' && !it.inArchive && it.owner !== 'saya' && (role === 'user' || role === 'staff') && <Link className="btn alt" to={'/lapor/temuan?hilang=' + id}>Saya menemukan barang ini</Link>}
               {!role && it.type === 'hilang' && !it.inArchive && <Link className="btn alt" to={'/masuk?next=' + encodeURIComponent('/lapor/temuan?hilang=' + id)}>Masuk jika menemukan barang ini</Link>}
@@ -127,6 +135,103 @@ export default function Detail({ items, role, act, staffOptions, catalog }) {
               </div> : <div className="confirm-box">
                 <div className="row"><button className="btn alt" type="button" onClick={() => act(id, 'still-lost')}>{it.inactive ? 'Aktifkan kembali' : 'Masih dicari'}</button><button className="btn" type="button" onClick={() => setConfirmFound(true)}>Barang sudah saya temukan</button></div>
                 {it.inactive && <small className="meta">Laporan ini tidak aktif. Klik Aktifkan kembali agar tampil di daftar utama.</small>}
+              </div>
+            )}
+
+            {it.type === 'temuan' && !it.returned && it.potentialLostCount > 0 && (
+              <div className="note action-note">
+                <b><Sparkles size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />Potensi kecocokan terdeteksi</b>
+                <p style={{ margin: '4px 0 0' }}>
+                  Terdapat <b>{it.potentialLostCount}</b> laporan kehilangan dengan kemiripan informasi terhadap barang ini. Rekomendasi telah dikirimkan secara privat kepada pelapor terkait.
+                </p>
+              </div>
+            )}
+
+            {(myMatches.length > 0 || myDismissed.length > 0) && (
+              <div className="note action-note" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div>
+                  <b><Sparkles size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />Barang yang Mungkin Cocok ({myMatches.length})</b>
+                  <p className="meta" style={{ margin: '4px 0 0' }}>
+                    Berdasarkan kemiripan informasi laporan, bukan bukti kepemilikan. Ajukan klaim untuk verifikasi resmi.
+                  </p>
+                </div>
+                {myMatches.length === 0 ? (
+                  <p className="meta" style={{ margin: 0 }}>Semua rekomendasi saat ini telah diabaikan.</p>
+                ) : (
+                  <div className="stack" style={{ gap: 8 }}>
+                    {myMatches.map(m => {
+                      const foundItem = items.find(x => x.id === m.found)
+                      if (!foundItem) return null
+                      const k = `${m.lost}:${m.found}`
+                      return (
+                        <div key={k} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 8, border: '1px solid var(--line)', background: 'var(--bg)' }}>
+                          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                              {foundItem.photo && <img className="claim-thumb-sm" src={foundItem.photo} alt={foundItem.name} />}
+                              <div>
+                                <b>{foundItem.name}</b>
+                                <div className="meta">{foundItem.loc} · {foundItem.dateLabel || foundItem.date}</div>
+                              </div>
+                            </div>
+                            <TrackingBadge tone={m.score >= 80 ? 'success' : 'info'}>
+                              {m.tier || (m.score >= 80 ? 'Kemiripan tinggi' : 'Berpotensi cocok')} ({m.score}%)
+                            </TrackingBadge>
+                          </div>
+                          {m.reasons?.length > 0 && (
+                            <div className="meta">Alasan kemiripan: {m.reasons.join(' · ')}</div>
+                          )}
+                          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                            <Link className="btn alt sm" to={`/barang/${m.found}?dariHilang=${it.id}`}>Lihat Barang</Link>
+                            {foundItem.canClaim && (
+                              <Link className="btn sm" to={`/klaim/${m.found}?hilang=${it.id}`}>Ajukan Klaim</Link>
+                            )}
+                            {dismissMatch && (
+                              <button
+                                type="button"
+                                className="btn alt sm"
+                                disabled={busyMatch === k}
+                                onClick={async () => {
+                                  setBusyMatch(k)
+                                  try { await dismissMatch(it.id, m.found) } finally { setBusyMatch('') }
+                                }}
+                              >
+                                <X size={13} /> Tidak Cocok
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+                {myDismissed.length > 0 && restoreMatch && (
+                  <details>
+                    <summary className="meta" style={{ cursor: 'pointer' }}>Rekomendasi yang diabaikan ({myDismissed.length})</summary>
+                    <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+                      {myDismissed.map(m => {
+                        const foundItem = items.find(x => x.id === m.found)
+                        if (!foundItem) return null
+                        const k = `r:${m.lost}:${m.found}`
+                        return (
+                          <div key={k} className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <span className="meta">{foundItem.name} ({m.score}%)</span>
+                            <button
+                              type="button"
+                              className="btn alt sm"
+                              disabled={busyMatch === k}
+                              onClick={async () => {
+                                setBusyMatch(k)
+                                try { await restoreMatch(it.id, m.found) } finally { setBusyMatch('') }
+                              }}
+                            >
+                              <RotateCcw size={12} /> Pulihkan
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </details>
+                )}
               </div>
             )}
 

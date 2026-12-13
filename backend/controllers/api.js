@@ -164,5 +164,11 @@ export function createPrivateControllers(store) {
       await store.readDirectChat(req.actor, req.params.peerId, req.body || {})
       res.sendStatus(204)
     },
+    async dismissMatch(req, res) {
+      res.json(await store.dismissMatch(req.actor, req.body || {}))
+    },
+    async restoreMatch(req, res) {
+      res.json(await store.restoreMatch(req.actor, req.body || {}))
+    },
   }
 }

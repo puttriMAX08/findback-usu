@@ -1,4 +1,4 @@
-import { services, personal, inArchive, matching, hasTransaction, canReadClaimChat, hasActiveChatGrant, isItemCustodian } from './lifecycle.js'
+import { services, personal, inArchive, matching, matchTier, hasTransaction, canReadClaimChat, hasActiveChatGrant, isItemCustodian } from './lifecycle.js'
 import { publicUser, selfUser } from './accounts.js'
 import { CATS } from '../config/categories.js'
 import { dateLabel, reportToday, futureReportDateError } from '../utils/reportDate.js'
@@ -28,6 +28,7 @@ export function createReportQueries({
   chatAccessGrants = [],
   auditLogs = [],
   systemSettings = {},
+  dismissedMatches = new Set(),
 }) {
   const settings = resolveSettings(systemSettings)
   const activeServicesList = facultyServices && facultyServices.length
@@ -158,6 +159,9 @@ export function createReportQueries({
       handoverStarted: i.claims.some(c => c.pickup),
       appealUntil: i.claims.some(c => c.actor === me) ? i.claims.find(c => c.state === 'Disetujui')?.waitUntil : undefined,
       canArchive: isAdmin && !i.cancelled && !i.complaints.length && !hasTransaction(items, i) && !i.claims.length && !i.target && !i.handoverHeld && (i.type === 'hilang' || i.returned),
+      potentialLostCount: i.type === 'temuan' && !i.returned && !i.cancelled && (holds || isAdmin)
+        ? items.filter(l => l.type === 'hilang' && !l.hiddenFromPublic && !l.cancelled && !l.archived && (matching(l, i)?.score || 0) >= recommendationScore).length
+        : 0,
       lastActivity: i.lastActivity,
       claims: i.claims.filter(c => involved || c.actor === me).map(c => {
         const canRead = canReadClaimChat(u, i, c, chatAccessGrants, now)
@@ -168,6 +172,7 @@ export function createReportQueries({
         return {
           id: c.id,
           mine: c.actor === me,
+          linkedLostId: c.linkedLostId || null,
           claimantName: isAdmin ? (accounts.get(c.actor)?.name || c.actor) : undefined,
           state: c.state,
           claimStatus: claimTracking.claimStatus,
@@ -214,10 +219,12 @@ export function createReportQueries({
   }
 
   function snapshot(u) {
-    const matches = personal(u) ? items.filter(i => i.author === u.id && i.type === 'hilang')
+    const rawMatches = personal(u) ? items.filter(i => i.author === u.id && i.type === 'hilang')
       .flatMap(matchesFor)
-      .map(({ lost, found, score, reasons }) => ({ lost: lost.id, found: found.id, score, reasons }))
+      .map(({ lost, found, score, reasons }) => ({ lost: lost.id, found: found.id, score, tier: matchTier(score), reasons }))
       .sort((a, b) => b.score - a.score || b.found - a.found || a.lost - b.lost) : []
+    const matches = rawMatches.filter(m => !dismissedMatches.has(matchKey(m.lost, m.found)))
+    const dismissedMatchesList = rawMatches.filter(m => dismissedMatches.has(matchKey(m.lost, m.found)))
     const activeMatchNotices = new Set(matches.filter(m => m.score >= matchNoticeScore).map(m => matchKey(m.lost, m.found)))
     const today = reportToday()
     const catalog = {
@@ -410,6 +417,7 @@ export function createReportQueries({
     return {
       catalog,
       matches,
+      dismissedMatches: dismissedMatchesList,
       staffOptions: u ? allAccounts.filter(a => a.role === 'staff' && isAccountActive(a) && !a.restricted).map(publicUser) : [],
       user: u ? selfUser(u) : null,
       items: itemViews,

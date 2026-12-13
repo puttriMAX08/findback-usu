@@ -66,6 +66,7 @@ function createPool(connectionString) {
 export function createPgStore({ pool: providedPool, connectionString, whatsappProvider } = {}) {
   const pool = providedPool || createPool(connectionString)
   const outbox = createPgWaOutbox(pool, whatsappProvider)
+  const dismissedMatches = new Set()
 
   async function withTransaction(fn) {
     const client = await pool.connect()
@@ -430,7 +431,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     return {
       accounts, serviceMap, items, notices, directChats, duplicateSignals,
       identityDisputes, notificationPrefs, facultyServices, accountWarnings,
-      chatAccessGrants, auditLogs, systemSettings,
+      chatAccessGrants, auditLogs, systemSettings, dismissedMatches,
     }
   }
 
@@ -2468,6 +2469,30 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     return { settings: resolveSettings(Object.fromEntries(rows.rows.map(r => [r.key, r.value]))) }
   }
 
+  async function dismissMatch(u, { lostId, foundId } = {}) {
+    check(personal(u), 'Aksi khusus pengguna terverifikasi.', 403)
+    const lid = Number(lostId)
+    const fid = Number(foundId)
+    check(Number.isInteger(lid) && Number.isInteger(fid), 'ID laporan tidak valid.', 400)
+    const { rows } = await pool.query('SELECT id, author_id, type FROM reports WHERE id = $1', [lid])
+    check(rows.length && rows[0].type === 'hilang', 'Laporan kehilangan tidak ditemukan.', 404)
+    check(rows[0].author_id === u.id, 'Hanya pelapor kehilangan yang dapat mengabaikan rekomendasi.', 403)
+    dismissedMatches.add(matchKey(lid, fid))
+    return { dismissed: true, lostId: lid, foundId: fid }
+  }
+
+  async function restoreMatch(u, { lostId, foundId } = {}) {
+    check(personal(u), 'Aksi khusus pengguna terverifikasi.', 403)
+    const lid = Number(lostId)
+    const fid = Number(foundId)
+    check(Number.isInteger(lid) && Number.isInteger(fid), 'ID laporan tidak valid.', 400)
+    const { rows } = await pool.query('SELECT id, author_id, type FROM reports WHERE id = $1', [lid])
+    check(rows.length && rows[0].type === 'hilang', 'Laporan kehilangan tidak ditemukan.', 404)
+    check(rows[0].author_id === u.id, 'Hanya pelapor kehilangan yang dapat memulihkan rekomendasi.', 403)
+    dismissedMatches.delete(matchKey(lid, fid))
+    return { dismissed: false, lostId: lid, foundId: fid }
+  }
+
   return {
     user,
     auth,
@@ -2511,6 +2536,8 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     messageImage,
     sendDirectMessage,
     readDirectChat,
+    dismissMatch,
+    restoreMatch,
     close: () => pool.end(),
   }
 }

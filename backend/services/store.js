@@ -21,6 +21,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   if (!state.identityDisputes) state.identityDisputes = []
   if (!state.dataChangeRequests) state.dataChangeRequests = []
   if (!state.recoveryRequests) state.recoveryRequests = []
+  if (!state.dismissedMatches) state.dismissedMatches = new Set()
   if (!state.waOutbox) state.waOutbox = []
   if (!state.notificationPrefs) state.notificationPrefs = new Map()
   if (!state.facultyServices) {
@@ -293,7 +294,10 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     }
     if(action==='still-lost' || action==='found-elsewhere'){
       allow(i.author===u.id);check(i.type==='hilang' && !i.returned,'Laporan kehilangan sudah selesai.')
-      if(action==='found-elsewhere'){i.returned=true;record(i,'Pelapor mengonfirmasi barang sudah ditemukan')}
+      if(action==='found-elsewhere'){
+        check(!hasTransaction(items,i),'Masih ada klaim aktif yang terkait dengan laporan ini. Batalkan atau selesaikan klaim terlebih dahulu.')
+        i.returned=true;record(i,'Pelapor mengonfirmasi barang sudah ditemukan')
+      }
       else record(i,'Pelapor mengonfirmasi barang masih dicari')
       i.inactive=false;i.reminded=0
       if(action==='still-lost')notifyMatches(i)
@@ -399,6 +403,18 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       return
     }
     check(!i.target,'Tunggu konfirmasi penerimaan titipan.')
+    const validateLinkedLost = (actor, rawLostId, excludeClaimId = null) => {
+      if (rawLostId === undefined || rawLostId === null || rawLostId === '') return null
+      const lostId = Number(rawLostId)
+      const lost = items.find(entry => entry.id === lostId && !entry.archived && !entry.cancelled)
+      check(lost && lost.type === 'hilang', 'Laporan kehilangan yang dipilih tidak tersedia.', 400)
+      allow(lost.author === actor.id)
+      check(!lost.returned, 'Laporan kehilangan tersebut sudah selesai.', 409)
+      const conflict = items.some(other => !other.archived && !other.cancelled && !other.returned &&
+        other.claims.some(cl => cl.id !== excludeClaimId && cl.linkedLostId === lost.id && cl.state !== 'Ditolak' && cl.state !== 'Dibatalkan'))
+      check(!conflict, 'Laporan kehilangan ini sudah terhubung dengan klaim aktif pada barang lain.', 409)
+      return lost
+    }
     if(action==='claim'){
       allow(personal(u) && !u.restricted && i.author!==u.id && i.custodian!==u.id)
       check(!i.claimsRestricted,'Penerimaan klaim baru sedang dibatasi oleh admin.')
@@ -406,16 +422,31 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       check(!i.claims.some(c=>c.actor===u.id || c.pickup),'Klaim sudah diajukan atau serah terima sedang berlangsung.')
       const evidence=field(b.evidence,'bukti kepemilikan')
       const attachment=image(b.attachment)
+      const linkedLostReport = validateLinkedLost(u, b.linkedLostId)
       const previous=i.claims.find(c=>c.state==='Disetujui')
       if(previous){previous.version++;previous.state='Menunggu';previous.waitSince=Date.now();previous.reminder=0;notify(previous.actor,i,'Klaim ditinjau kembali karena ada bukti pesaing.',null,`/klaim/${i.id}/chat?klaim=${previous.id}`)}
       const newClaimId = randomUUID()
-      i.claims.push({id:newClaimId,waitSince:Date.now(),version:0,attachment,actor:u.id,state:'Menunggu',evidence,reason:'',messages:[]})
+      i.claims.push({id:newClaimId,waitSince:Date.now(),version:0,attachment,actor:u.id,linkedLostId:linkedLostReport?.id || null,state:'Menunggu',evidence,reason:'',messages:[]})
+      if(linkedLostReport){
+        linkedLostReport.inactive = false
+        record(linkedLostReport, `Laporan kehilangan dikaitkan dengan pengajuan klaim pada ${i.name}`)
+      }
       if(i.claims.length>1){i.arbitration=true;notify('admin',i,'Bandingkan bukti klaim yang bersaing.',null,'/admin')}
       record(i,i.arbitration?'Klaim masuk untuk mediasi':'Klaim diajukan');notify(i.custodian,i,'Klaim baru diterima.',null,`/klaim/${i.id}/chat?klaim=${newClaimId}`);return
     }
     const c=i.claims.find(c=>c.id===b.claim)
     check(c,'Klaim tidak ditemukan.',404)
     const mine=u.id===c.actor, holds=isItemCustodian(u, i), mediator=u.role==='admin' && i.arbitration
+    if(action==='link-lost'){
+      allow(mine)
+      check(c.state==='Menunggu' && !c.pickup,'Hubungan laporan kehilangan hanya dapat diubah sebelum keputusan final.')
+      const nextLost = validateLinkedLost(u, b.linkedLostId, c.id)
+      c.linkedLostId = nextLost ? nextLost.id : null
+      c.version++
+      record(i, nextLost ? 'Pengaju memperbarui pengaitan laporan kehilangan pada klaim' : 'Pengaju melepas pengaitan laporan kehilangan pada klaim')
+      if (nextLost) record(nextLost, `Laporan kehilangan dikaitkan dengan klaim pada ${i.name}`)
+      return
+    }
     if(action==='message'){
       // Admin dilarang menulis langsung ke chat asli pengguna; gunakan ruang mediasi resmi (mediation-note)
       if (u.role === 'admin') {
@@ -516,9 +547,13 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     check(!c.pickup.expiresAt || Date.now()<=c.pickup.expiresAt,'Kode pengambilan telah kedaluwarsa. Pemilik perlu menerbitkan kode baru.')
     c.pickup.attempts++;check(c.pickup.code===b.code,'Kode pengambilan salah.')
     c.pickup=null;i.returned=true;record(i,'Penyimpan mengonfirmasi penyerahan. Barang dikembalikan.')
-    const lost=items.find(l=>l.id===i.linkedLost)
-    if(lost && !lost.archived && !lost.cancelled && !lost.returned && lost.author===c.actor){
-      lost.returned=true;lost.inactive=false;record(lost,'Barang diterima pelapor melalui serah terima temuan terkait')
+    const targetLostId = c.linkedLostId || i.linkedLost
+    const lost = targetLostId ? items.find(l => l.id === targetLostId) : null
+    if (lost && !lost.archived && !lost.cancelled && !lost.returned && lost.author === c.actor) {
+      lost.returned = true
+      lost.inactive = false
+      record(lost, 'Barang diterima pelapor melalui serah terima temuan terkait')
+      notify(lost.author, lost, 'Laporan kehilangan berhasil diselesaikan karena barang telah dikembalikan.')
     }
     for(const recipient of new Set([c.actor,i.author,i.custodian]))notify(recipient,i,'Serah terima selesai.')
     revokeGrantsForReport(i.id, 'Serah terima barang selesai')
@@ -815,10 +850,32 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     return { settings: currentSettings() }
   }
 
+  function dismissMatch(u, b = {}) {
+    allow(personal(u) && isAccountActive(u))
+    const lostId = Number(b.lostId), foundId = Number(b.foundId)
+    const lost = items.find(i => i.id === lostId && i.type === 'hilang')
+    check(lost, 'Laporan kehilangan tidak ditemukan.', 404)
+    allow(lost.author === u.id)
+    state.dismissedMatches.add(matchKey(lostId, foundId))
+    return { ok: true }
+  }
+
+  function restoreMatch(u, b = {}) {
+    allow(personal(u) && isAccountActive(u))
+    const lostId = Number(b.lostId), foundId = Number(b.foundId)
+    const lost = items.find(i => i.id === lostId && i.type === 'hilang')
+    check(lost, 'Laporan kehilangan tidak ditemukan.', 404)
+    allow(lost.author === u.id)
+    state.dismissedMatches.delete(matchKey(lostId, foundId))
+    return { ok: true }
+  }
+
   const accountSvc = createAccountsService(state, outbox)
 
   return {
     ...accountSvc,
+    dismissMatch,
+    restoreMatch,
     reviewRegistration(u, id, b) {
       const res = accountSvc.reviewRegistration(u, id, b)
       audit(u, `registration_${b.decision}`, 'account', id, b.reason, 'success', { status: res.status, role: res.role })

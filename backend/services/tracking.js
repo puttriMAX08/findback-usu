@@ -202,9 +202,14 @@ export function buildReportTracking(item, { items = [], accounts, unitInfo, user
   let progress
 
   if (item.type === 'hilang') {
-    const linkedFounds = items.filter(f => f.linkedLost === item.id && !f.archived && !f.cancelled)
-    const activeClaimOnLinked = linkedFounds.some(f => f.claims.some(c => c.actor === item.author && c.state === 'Menunggu'))
-    const approvedClaimOnLinked = linkedFounds.some(f => f.claims.some(c => c.actor === item.author && c.state === 'Disetujui' && !f.returned))
+    const linkedFounds = items.filter(f =>
+      !f.archived && !f.cancelled && (
+        f.linkedLost === item.id ||
+        (f.claims || []).some(c => c.linkedLostId === item.id)
+      ),
+    )
+    const activeClaimOnLinked = linkedFounds.some(f => f.claims.some(c => (c.linkedLostId === item.id || (f.linkedLost === item.id && c.actor === item.author)) && c.state === 'Menunggu'))
+    const approvedClaimOnLinked = linkedFounds.some(f => f.claims.some(c => (c.linkedLostId === item.id || (f.linkedLost === item.id && c.actor === item.author)) && c.state === 'Disetujui' && !f.returned))
     const returnedViaFindBack = Boolean(
       linkedFounds.some(f => f.returned) ||
       (item.log || []).some(l => /serah terima/i.test(l)),

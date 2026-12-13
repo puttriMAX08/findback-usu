@@ -58,42 +58,79 @@ export const canWriteClaimChat = (u, item, claim) => Boolean(
 )
 export const inArchive = i => Boolean(i.returned || i.inactive || i.cancelled)
 export function hasTransaction(items, lost) {
-  return items.some(i=>i.linkedLost===lost.id && !i.archived && !inArchive(i) &&
-    (i.target || i.claims.some(c=>c.state!=='Ditolak')))
+  return items.some(i => !i.archived && !inArchive(i) && (
+    (i.linkedLost === lost.id && (i.target || i.claims.some(c => c.state !== 'Ditolak' && c.state !== 'Dibatalkan'))) ||
+    i.claims.some(c => c.linkedLostId === lost.id && c.state !== 'Ditolak' && c.state !== 'Dibatalkan')
+  ))
 }
 
-const commonWords = new Set(['barang','hilang','temuan','ditemukan','kehilangan','yang','dan','dengan','untuk','dari','pada','di','ke','ada','ini','itu'])
-const normalize = (value = '') => value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+export const MATCH_WEIGHTS = {
+  name: 20,
+  desc: 10,
+  cat: 25,
+  color: 20,
+  locationExact: 15,
+  locationArea: 10,
+  dateMax: 10,
+}
+
+export const MATCH_THRESHOLDS = {
+  high: 80,
+  potential: 60,
+  low: 40,
+}
+
+export function matchTier(score) {
+  if (score >= MATCH_THRESHOLDS.high) return 'Kemiripan tinggi'
+  if (score >= MATCH_THRESHOLDS.potential) return 'Berpotensi cocok'
+  if (score >= MATCH_THRESHOLDS.low) return 'Kemiripan rendah'
+  return 'Tidak diprioritaskan'
+}
+
+const commonWords = new Set(['barang','hilang','temuan','ditemukan','kehilangan','yang','dan','dengan','untuk','dari','pada','di','ke','ada','ini','itu','warna'])
+const synonymMap = [
+  [/\bkartu\s+tanda\s+mahasiswa\b/g, 'ktm'],
+  [/\bhandphone\b|\bponsel\b|\bsmartphone\b/g, 'hp'],
+  [/\bnotebook\b/g, 'laptop'],
+  [/\bpower\s+bank\b/g, 'powerbank'],
+  [/\bsurat\s+tanda\s+nomor\s+kendaraan\b/g, 'stnk'],
+]
+const normalize = (value = '') => {
+  let text = value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  for (const [pattern, replacement] of synonymMap) text = text.replace(pattern, replacement)
+  return text.replace(/\s+/g, ' ').trim()
+}
 
 function textPoints(first, second, weight) {
-  const words = value => new Set(normalize(value).split(' ').filter(word=>word.length>=2 && !commonWords.has(word)))
-  const left=words(first), right=words(second)
-  if(!left.size || !right.size)return 0
-  const shared=[...left].filter(word=>right.has(word)).length
+  const words = value => new Set(normalize(value).split(' ').filter(word => word.length >= 2 && !commonWords.has(word)))
+  const left = words(first), right = words(second)
+  if (!left.size || !right.size) return 0
+  const shared = [...left].filter(word => right.has(word)).length
   return Math.round(weight * 2 * shared / (left.size + right.size))
 }
 
 export function matching(lost, found) {
-  if(lost.type!=='hilang' || found.type!=='temuan' || lost.author===found.author ||
-    inArchive(lost) || inArchive(found) || lost.archived || found.archived)return null
+  if (lost.type !== 'hilang' || found.type !== 'temuan' || lost.author === found.author ||
+    inArchive(lost) || inArchive(found) || lost.archived || found.archived ||
+    found.physicalCheckRequired || found.claimsRestricted) return null
 
-  const lostLocation=normalize(lost.loc), foundLocation=normalize(found.loc)
-  const sameLocation=lostLocation && lostLocation===foundLocation
-  const sameArea=AREA.find(area=>inArea(lostLocation,area.id) && inArea(foundLocation,area.id))
-  const lostDate=parseReportDate(lost.date), foundDate=parseReportDate(found.date)
-  const days=lostDate && foundDate ? Math.abs(foundDate-lostDate)/DAY : Infinity
-  const lostColor=normalize(lost.color)
-  const factors=[
-    ['nama barang',textPoints(lost.name,found.name,20)],
-    ['deskripsi',textPoints(lost.desc,found.desc,10)],
-    ['kategori',lost.cat===found.cat ? 25 : 0],
-    ['warna',lostColor && lostColor===normalize(found.color) ? 20 : 0],
-    [sameLocation ? 'lokasi sama' : `area sama (${sameArea?.label})`,sameLocation ? 15 : sameArea ? 10 : 0],
-    [days===0 ? 'tanggal sama' : `selisih tanggal ${days} hari`,days<=3 ? 10-2*days : 0],
+  const lostLocation = normalize(lost.loc), foundLocation = normalize(found.loc)
+  const sameLocation = lostLocation && lostLocation === foundLocation
+  const sameArea = AREA.find(area => inArea(lostLocation, area.id) && inArea(foundLocation, area.id))
+  const lostDate = parseReportDate(lost.date), foundDate = parseReportDate(found.date)
+  const days = lostDate && foundDate ? Math.abs(foundDate - lostDate) / DAY : Infinity
+  const lostColor = normalize(lost.color)
+  const factors = [
+    ['nama barang', textPoints(lost.name, found.name, MATCH_WEIGHTS.name)],
+    ['deskripsi', textPoints(lost.desc, found.desc, MATCH_WEIGHTS.desc)],
+    ['kategori', lost.cat === found.cat ? MATCH_WEIGHTS.cat : 0],
+    ['warna', lostColor && lostColor === normalize(found.color) ? MATCH_WEIGHTS.color : 0],
+    [sameLocation ? 'lokasi sama' : `area sama (${sameArea?.label})`, sameLocation ? MATCH_WEIGHTS.locationExact : sameArea ? MATCH_WEIGHTS.locationArea : 0],
+    [days === 0 ? 'tanggal sama' : `selisih tanggal ${days} hari`, days <= 3 ? MATCH_WEIGHTS.dateMax - 2 * days : 0],
   ]
   return {
-    score:factors.reduce((total,[,points])=>total+points,0),
-    reasons:factors.filter(([,points])=>points>0).map(([reason])=>reason),
+    score: factors.reduce((total, [, points]) => total + points, 0),
+    reasons: factors.filter(([, points]) => points > 0).map(([reason]) => reason),
   }
 }
 

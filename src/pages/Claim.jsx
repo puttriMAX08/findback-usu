@@ -7,14 +7,31 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 export function Claim({ items, act }) {
   const [attachment, setAttachment] = useState()
-  const { id } = useParams(), nav = useNavigate(), item = items.find(i => i.id == id)
+  const { id } = useParams(), [query] = useSearchParams(), nav = useNavigate(), item = items.find(i => i.id == id)
+  const myLostReports = items.filter(x => x.type === 'hilang' && x.owner === 'saya' && !x.returned && !x.cancelled && !x.inArchive)
+  const requestedLost = query.get('hilang') || (item?.linkedLost ? String(item.linkedLost) : '')
+  const initialLost = myLostReports.some(x => String(x.id) === requestedLost) ? requestedLost : ''
+  const [linkedLostId, setLinkedLostId] = useState(initialLost)
   if (!item?.canClaim) return <p>Klaim baru tidak tersedia. <Link to={'/barang/' + id}>Lihat detail barang</Link></p>
   return <form className="box narrow" onSubmit={async e => {
     e.preventDefault(); const evidence = new FormData(e.currentTarget).get('evidence')
-    if (await act(id, 'claim', { evidence, attachment })) nav('/barang/' + id)
+    const payload = { evidence, attachment }
+    if (linkedLostId) payload.linkedLostId = Number(linkedLostId)
+    if (await act(id, 'claim', payload)) nav('/barang/' + id)
   }}><h1>Ajukan klaim</h1>
     <ItemArt item={item}/>
     <p><b>{item.name}</b> · {item.loc}</p>
+    {myLostReports.length > 0 && (
+      <label>Kaitkan dengan laporan kehilangan saya (opsional)
+        <select value={linkedLostId} onChange={e => setLinkedLostId(e.target.value)}>
+          <option value="">Lanjutkan tanpa mengaitkan laporan kehilangan</option>
+          {myLostReports.map(l => (
+            <option key={l.id} value={String(l.id)}>#{l.id} — {l.name} ({l.loc})</option>
+          ))}
+        </select>
+        <small className="meta">Jika klaim disetujui dan serah terima selesai, laporan kehilangan yang dikaitkan akan otomatis ditandai sudah ditemukan.</small>
+      </label>
+    )}
     <label>Bukti kepemilikan<textarea name="evidence" rows="5" maxLength={1000} required placeholder="Jelaskan isi, tanda khusus, atau detail yang hanya diketahui pemilik."/></label>
     <PhotoInput label="Foto bukti (privat, opsional)" preview={attachment} onChange={setAttachment}/><p className="note">Jika beberapa orang mengajukan klaim, admin akan membandingkan bukti masing-masing.</p><button className="btn">Kirim klaim</button></form>
 }
@@ -26,7 +43,13 @@ export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
   const [mediationText, setMediationText] = useState('')
   const [accessReason, setAccessReason] = useState('')
   const [accessCaseType, setAccessCaseType] = useState('arbitration')
+  const [selectedLostId, setSelectedLostId] = useState(claim?.linkedLostId ? String(claim.linkedLostId) : '')
+  const [savingLink, setSavingLink] = useState(false)
   const markedRef = useRef('')
+
+  useEffect(() => {
+    setSelectedLostId(claim?.linkedLostId ? String(claim.linkedLostId) : '')
+  }, [claim?.id, claim?.linkedLostId])
 
   useEffect(() => {
     if (!claim || !claim.unread || claim.chatReadOnly) return
@@ -39,6 +62,19 @@ export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
   if (!claim) return <p>Klaim tidak tersedia untuk akun ini. <Link to={'/barang/' + id}>Kembali ke barang</Link></p>
   const closed = item.status === 'Dikembalikan'
   const isAdmin = role === 'admin'
+  const linkedLostItem = claim.linkedLostId ? items.find(x => x.id === claim.linkedLostId) : null
+  const myLostReports = items.filter(x => x.type === 'hilang' && x.owner === 'saya' && !x.returned && !x.cancelled && !x.inArchive)
+  const canEditLink = !closed && claim.mine && claim.state === 'Menunggu' && !claim.pickup && (myLostReports.length > 0 || Boolean(claim.linkedLostId))
+
+  async function saveLinkedLost(e) {
+    e.preventDefault()
+    setSavingLink(true)
+    try {
+      await act(id, 'link-lost', { claim: claim.id, linkedLostId: selectedLostId ? Number(selectedLostId) : null })
+    } finally {
+      setSavingLink(false)
+    }
+  }
 
   async function decide(action) {
     if (await act(id, action, { claim: claim.id, reason, version: claim.version })) setReason('')
@@ -87,6 +123,31 @@ export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
       <div className="photo-card"><small className="eyebrow">Foto bukti pengaju</small>{claim.attachment ? <img className="evidence-photo" src={claim.attachment} alt="Foto bukti kepemilikan"/> : <p className="meta">Pengaju tidak melampirkan foto bukti.</p>}</div>
     </div>
     <h2>Bukti pengaju</h2><p>{claim.evidence}</p>{item.secret && <p className="note">Catatan rahasia penemu · {item.secret}</p>}
+
+    {(linkedLostItem || canEditLink) && (
+      <section className="box" style={{ marginBlock: 12 }}>
+        <h2>Laporan Kehilangan Terkait</h2>
+        {linkedLostItem ? (
+          <p style={{ margin: '0 0 8px' }}>
+            Terkait dengan <Link to={'/barang/' + linkedLostItem.id}><b>#{linkedLostItem.id} {linkedLostItem.name}</b></Link> ({linkedLostItem.status}).
+          </p>
+        ) : (
+          <p className="meta" style={{ margin: '0 0 8px' }}>Klaim ini belum dikaitkan dengan laporan kehilangan. Kamu dapat mengaitkannya sebelum keputusan final agar laporan kehilangan ikut selesai setelah serah terima.</p>
+        )}
+        {canEditLink && (
+          <form className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }} onSubmit={saveLinkedLost}>
+            <select aria-label="Pilih laporan kehilangan" value={selectedLostId} onChange={e => setSelectedLostId(e.target.value)} disabled={savingLink}>
+              <option value="">Tidak dikaitkan</option>
+              {myLostReports.map(l => (
+                <option key={l.id} value={String(l.id)}>#{l.id} — {l.name} ({l.loc})</option>
+              ))}
+            </select>
+            <button className="btn alt sm" disabled={savingLink}>Simpan keterkaitan</button>
+          </form>
+        )}
+      </section>
+    )}
+
     {claim.reason && <p><b>Alasan keputusan terakhir</b><br/>{claim.reason}</p>}
     {claim.appeal && <p><b>Keberatan pengaju</b><br/>{claim.appeal}</p>}
 

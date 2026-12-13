@@ -1,14 +1,14 @@
 # Hasil Pengujian Sistem & Exception Flow — FindBack FASILKOM-TI
 
 Tanggal eksekusi: **13 Desember 2026**
-Perintah pengujian: `npm test` (`node --test backend/tests/store.test.js backend/tests/admin.test.js backend/tests/chat_notifications.test.js backend/tests/e2e_exceptions.test.js`) dan `npm run build`.
+Perintah pengujian: `npm test` (`node --test backend/tests/store.test.js backend/tests/admin.test.js backend/tests/chat_notifications.test.js backend/tests/e2e_exceptions.test.js backend/tests/accounts_nonwa.test.js backend/tests/matching_resolution.test.js`) dan `npm run build`.
 
 ## 1. Ringkasan Eksekusi Aktual
 
 | Jenis Pengujian | Hasil | Durasi |
 |---|---|---|
-| Production Build (`vite build`) | **PASS** (0 error) | 847 ms |
-| Backend Unit, Integration, Security & E2E (`npm test`) | **PASS (34/34)**, 0 fail | 17,46 s |
+| Production Build (`vite build`) | **PASS** (0 error) | 865 ms |
+| Backend Unit, Integration, Security & E2E (`npm test`) | **PASS (43/43)**, 0 fail | 16,61 s |
 | Visual Browser QA (Chrome DevTools otomatis) | **NOT TESTED** | Chrome Remote Debugging tidak aktif (`DevToolsActivePort` ENOENT) |
 
 ## 2. Matriks Pengujian E2E Kritis (`E2E-01` s.d. `E2E-10`)
@@ -27,4 +27,6 @@ Perintah pengujian: `npm test` (`node --test backend/tests/store.test.js backend
 | **E2E-10** | Persistensi state lintas restart store & konsistensi privasi/arsip | `e2e_exceptions.test.js` | **PASS** | Status arsip, riwayat, dan pembatasan CBAC tetap konsisten setelah inisialisasi ulang store. |
 | **CHAT-01** | Agregasi notifikasi pesan anti-spam, idempotensi `requestId`, read-sync, dan deep link | `chat_notifications.test.js` | **PASS** | 3 pesan berturut-turut menghasilkan 1 entri notifikasi; *Tandai semua dibaca* tidak mengubah unread chat. |
 | **TRK-01** | Pemisahan status laporan, custody, jalur *ditemukan mandiri* (`skipped`), dan filter timeline publik | `chat_notifications.test.js` | **PASS** | Catatan pengaduan privat tidak bocor ke pengunjung publik. |
+| **ACC-01** | Registrasi non-WA, verifikasi Admin (`NEEDS_REVISION`), pembatasan akun belum aktif, profil aman, & pemulihan akun | `accounts_nonwa.test.js` | **PASS** | OTP & notifikasi otomatis WA nonaktif; seluruh pemberitahuan lewat notifikasi internal website. |
+| **MTC-01..29** | Algoritma sinonim (`KTM`/`HP`), dismiss/restore rekomendasi, pengaitan klaim (`linkedLostId`), persaingan klaim, koreksi `link-lost`, & resolusi atomik dua laporan pasca-handover | `matching_resolution.test.js` | **PASS** | Hanya laporan kehilangan milik pemenang yang diselesaikan; laporan kalah tetap `Dicari`; lintas-user ditolak (`403`); konflik klaim aktif ganda ditolak (`409`). |
 | **VIS-01** | Verifikasi tampilan langsung lintas viewport di Chrome | — | **NOT TESTED** | Lingkungan lokal belum mengaktifkan `chrome://inspect/#remote-debugging`. |
