@@ -176,7 +176,7 @@ export function createReportQueries({
           id: c.id,
           mine: c.actor === me,
           linkedLostId: c.linkedLostId || null,
-          claimantName: isAdmin ? (accounts.get(c.actor)?.name || c.actor) : undefined,
+          claimantName: (isAdmin || holds) ? (accounts.get(c.actor)?.name || c.actor) : undefined,
           state: c.state,
           claimStatus: claimTracking.claimStatus,
           claimSteps: claimTracking.steps,

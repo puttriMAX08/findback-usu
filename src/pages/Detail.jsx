@@ -284,7 +284,7 @@ export default function Detail({ items, matches = [], dismissedMatches = [], dis
             <div className="claim-list">{it.claims.map((c, k) => <article key={c.id} className="claim-summary">
               <div className="claim-summary-body">
                 <div className="claim-summary-head">
-                  <Link className="btn sm" to={'/klaim/' + id + '/chat?klaim=' + c.id}>{c.mine ? 'Klaim saya' : 'Berkas klaim ' + (k + 1)}</Link>
+                  <Link className="btn sm" to={'/klaim/' + id + '/chat?klaim=' + c.id}>{c.mine ? 'Klaim saya' : (c.claimantName ? `Klaim · ${c.claimantName}` : 'Berkas klaim ' + (k + 1))}</Link>
                   <TrackingBadge tone={c.claimStatus?.tone || 'info'}>{c.claimStatus?.label || c.state}</TrackingBadge>
                   {c.unread > 0 && <span className="nav-badge chat-badge">{c.unread} baru</span>}
                 </div>
