@@ -8,6 +8,25 @@ export const services = {
 }
 export const personal = u => ['user','staff'].includes(u?.role)
 
+// Kewenangan penyimpan barang:
+// - Pemegang langsung (i.custodian === u.id), ATAU
+// - Petugas aktif lain pada unit layanan fakultas yang SAMA (shift berbeda),
+//   selama petugas tersebut BUKAN pengaju klaim pada barang yang sama (anti konflik kepentingan).
+export function isItemCustodian(u, item) {
+  if (!u || !item || item.cancelled) return false
+  if (item.custodian === u.id) return true
+  if (
+    u.role === 'staff' &&
+    u.serviceUnitId &&
+    item.serviceUnitId &&
+    u.serviceUnitId === item.serviceUnitId &&
+    !item.claims.some(c => c.actor === u.id)
+  ) {
+    return true
+  }
+  return false
+}
+
 // CBAC (Case-Based Access Control):
 // - Pihak terlibat langsung (pengaju klaim atau penyimpan barang) selalu berhak membaca chat klaim.
 // - Admin TIDAK otomatis bisa membaca chat! Admin wajib memiliki chatAccessGrant aktif,
@@ -31,11 +50,11 @@ export function hasActiveChatGrant(u, item, claim, grants = [], now = Date.now()
 }
 
 export const canReadClaimChat = (u, item, claim, grants = [], now = Date.now()) => Boolean(
-  u && (u.id === claim.actor || u.id === item.custodian || hasActiveChatGrant(u, item, claim, grants, now)),
+  u && (u.id === claim.actor || isItemCustodian(u, item) || hasActiveChatGrant(u, item, claim, grants, now)),
 )
 
 export const canWriteClaimChat = (u, item, claim) => Boolean(
-  u && (u.id === claim.actor || u.id === item.custodian),
+  u && (u.id === claim.actor || isItemCustodian(u, item)),
 )
 export const inArchive = i => Boolean(i.returned || i.inactive || i.cancelled)
 export function hasTransaction(items, lost) {

@@ -212,3 +212,69 @@ test('E2E-07, E2E-08, E2E-09, E2E-10 & cancel-claim: privasi chat, arsip aman, p
   assert.equal(adminAfterRestart.items.find(i => i.id === 1).claims[0].messages.length, 0, 'Admin tetap tidak bisa membaca chat privat tanpa CBAC grant setelah restart')
   assert.equal(restarted.snapshot(nia).items.find(i => i.id === 2).inactive, true, 'Status arsip bertahan setelah restart')
 })
+
+test('Petugas: pencatatan langsung, shift satu unit, isolasi antar-unit, anti konflik kepentingan, dan insiden inventaris', () => {
+  const baseAccounts = [
+    { id: 'nia', name: 'Nia', role: 'user', nim: '241401002', whatsapp: '6282222222222', serviceUnitId: null },
+    { id: 'satpam', name: 'Satpam Pagi', role: 'staff', whatsapp: '6284444444444', serviceUnitId: 'satpam' },
+    { id: 'satpam2', name: 'Satpam Siang', role: 'staff', whatsapp: '6284444444445', serviceUnitId: 'satpam' },
+    { id: 'kebersihan', name: 'Petugas Kebersihan', role: 'staff', whatsapp: '6285555555555', serviceUnitId: 'kebersihan' },
+    { id: 'admin', name: 'Admin kampus', role: 'admin', whatsapp: '6286666666666', serviceUnitId: null },
+  ]
+  const accounts = new Map(baseAccounts.map(u => [u.id, {
+    ...u,
+    email: u.id + '@findback.test',
+    hash: scryptSync('Kampus-' + u.id + '-26', u.id, 32),
+    status: 'ACTIVE',
+    active: true,
+  }]))
+  const state = { accounts, sessions: new Map(), notices: [], notifiedMatches: new Set(), submissions: new Map(), directChats: [], items: [], sequence: 0 }
+  const db = createStore(state)
+  const login = id => db.user(db.auth('login', credentials(id)).token)
+
+  const nia = login('nia')
+  const satpamPagi = login('satpam')
+  const satpamSiang = login('satpam2')
+  const kebersihan = login('kebersihan')
+  const admin = login('admin')
+
+  // 1. Petugas langsung mencatat barang temuan tanpa kode penitipan fiktif
+  const created = db.create(satpamPagi, {
+    type: 'temuan', name: 'Flashdisk 32GB', cat: 'Elektronik', color: 'Hitam',
+    loc: 'Lab 2', date: '2026-11-28', desc: 'Ditemukan di meja lab.', secret: 'Ada tali merah',
+  })
+  assert.equal(created.code, null, 'Pencatatan langsung petugas tidak boleh membuat kode penitipan fiktif')
+
+  // 2. Petugas unit lain (kebersihan) ditolak mengakses/memperbarui inventaris unit satpam
+  assert.throws(() => db.act(kebersihan, created.id, 'storage', { location: 'Gudang lain' }), { status: 403 })
+  assert.throws(() => db.act(kebersihan, created.id, 'staff-physical-check', { outcome: 'available' }), { status: 403 })
+
+  // 3. Petugas shift siang pada unit layanan SAMA (satpam2) dapat memperbarui lokasi & cek fisik
+  db.act(satpamSiang, created.id, 'storage', { location: 'Loker B1 Pos Satpam' })
+  db.act(satpamSiang, created.id, 'staff-physical-check', { outcome: 'available', note: 'Dicek shift siang' })
+  assert.equal(db.snapshot(satpamSiang).items.find(i => i.id === created.id).storage, 'Loker B1 Pos Satpam')
+
+  // 4. Nia mengajukan klaim -> satpamSiang (shift berbeda, unit sama) dapat memverifikasi
+  db.act(nia, created.id, 'claim', { evidence: 'Ada tali merah dan folder Tugas Etika' })
+  const claimNia = db.snapshot(satpamSiang).items.find(i => i.id === created.id).claims[0]
+  assert.ok(claimNia, 'Petugas shift satu unit harus melihat berkas klaim')
+
+  // 5. Insiden barang hilang -> otomatis menahan serah terima & melapor Admin
+  db.act(satpamSiang, created.id, 'staff-physical-check', { outcome: 'missing', note: 'Tidak ditemukan saat cek rak B1' })
+  const afterIncident = db.snapshot(admin).items.find(i => i.id === created.id)
+  assert.equal(afterIncident.handoverHeld, true)
+  assert.equal(afterIncident.physicalCheckRequired, true)
+  assert.ok(db.snapshot(admin).notices.some(n => n.text.includes('Insiden penyimpanan')))
+
+  // 6. Konflik kepentingan: petugas membuat klaim pribadi pada barang unitnya sendiri -> dilarang menyetujui klaimnya sendiri
+  const created2 = db.create(satpamPagi, {
+    type: 'temuan', name: 'Kacamata hitam', cat: 'Lainnya', color: 'Hitam',
+    loc: 'Pendopo', date: '2026-11-28', desc: 'Kacamata di bangku.', secret: 'Goresan kanan',
+  })
+  db.act(satpamSiang, created2.id, 'claim', { evidence: 'Kacamata pribadi saya dengan goresan kanan' })
+  const selfClaim = db.snapshot(satpamPagi).items.find(i => i.id === created2.id).claims[0]
+  assert.throws(
+    () => db.act(satpamSiang, created2.id, 'approve', { claim: selfClaim.id, reason: 'Setujui sendiri', version: selfClaim.version }),
+    { status: 403 },
+  )
+})

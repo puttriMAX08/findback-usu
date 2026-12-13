@@ -1,4 +1,4 @@
-import { services, personal, inArchive, matching, hasTransaction, canReadClaimChat, hasActiveChatGrant } from './lifecycle.js'
+import { services, personal, inArchive, matching, hasTransaction, canReadClaimChat, hasActiveChatGrant, isItemCustodian } from './lifecycle.js'
 import { publicUser, selfUser } from './accounts.js'
 import { CATS } from '../config/categories.js'
 import { dateLabel, reportToday, futureReportDateError } from '../utils/reportDate.js'
@@ -82,7 +82,7 @@ export function createReportQueries({
   function view(i, u, today) {
     const me = u?.id
     const mine = i.author === me
-    const holds = !i.cancelled && i.custodian === me
+    const holds = isItemCustodian(u, i)
     const isAdmin = u?.role === 'admin' && isAccountActive(u)
     const mediator = isAdmin && (i.arbitration || i.complaints.some(c => !c.result && c.status !== 'RESOLVED'))
     const reviewer = i.arbitration ? mediator : holds

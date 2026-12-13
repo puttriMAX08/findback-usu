@@ -4,7 +4,7 @@ import { chatImage } from '../schema/chatImage.js'
 import { allow, check, field } from '../utils/validation.js'
 import { digits, timestamp } from '../utils/transaction.js'
 import { createAccountsService } from './accounts.js'
-import { services, personal, inArchive, updateDeadlines, hasTransaction, canReadClaimChat, canWriteClaimChat } from './lifecycle.js'
+import { services, personal, inArchive, updateDeadlines, hasTransaction, canReadClaimChat, canWriteClaimChat, isItemCustodian } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
 import { ACCOUNT_STATUS, isAccountActive } from '../utils/registration.js'
 import { isKtmReport } from '../config/waTemplates.js'
@@ -153,8 +153,9 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     if(target)check(accounts.get(target)?.role==='staff' && accounts.get(target).active,'Petugas belum aktif.')
     const linkedLost=b.linkedLost ? items.find(entry=>entry.id===Number(b.linkedLost) && entry.type==='hilang' && !inArchive(entry) && !entry.archived) : null
     check(!b.linkedLost || (found && linkedLost),'Laporan kehilangan terkait tidak tersedia.',400)
-    const i={...fields,complaints:[],storage:found && u.role==='staff'?services[u.id]?.location:null,linkedLost:linkedLost?.id,id:++state.sequence,type,author:u.id,custodian:found?u.id:null,target,deposit:target?digits():null,arbitration:false,returned:false,archived:false,claims:[],log:[]}
-    items.unshift(i);record(i,'Laporan dibuat');
+    const staffUnit = found && u.role === 'staff' ? (u.serviceUnitId || u.id) : null
+    const i={...fields,complaints:[],serviceUnitId:staffUnit,storage:staffUnit?(services[staffUnit]?.location || services[u.id]?.location || null):null,linkedLost:linkedLost?.id,id:++state.sequence,type,author:u.id,custodian:found?u.id:null,target,deposit:target?digits():null,arbitration:false,returned:false,archived:false,claims:[],log:[]}
+    items.unshift(i);record(i,staffUnit ? `Barang temuan dicatat langsung ke inventaris oleh ${u.name}` : 'Laporan dibuat');
     notifyMatches(i)
     if (isKtmReport(i)) {
       const authorAcc = accounts.get(u.id)
@@ -297,8 +298,37 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       return
     }
     if(action==='storage'){
-      allow(i.custodian===u.id && u.role==='staff');check(!i.returned,'Barang sudah dikembalikan.')
-      i.storage=field(b.location,'lokasi penyimpanan',160);record(i,'Petugas memperbarui lokasi penyimpanan');return
+      allow(isItemCustodian(u, i) && u.role==='staff');check(!i.returned,'Barang sudah dikembalikan.')
+      i.storage=field(b.location,'lokasi penyimpanan',160);record(i,`Petugas (${u.name}) memperbarui lokasi penyimpanan`);audit(u,'staff_storage_updated','report',i.id,i.storage,'success');return
+    }
+    if(action==='staff-physical-check'){
+      allow(isItemCustodian(u, i) && u.role==='staff');check(i.type==='temuan' && !i.returned,'Pemeriksaan fisik hanya untuk barang temuan dalam penyimpanan.')
+      const outcome = field(b.outcome,'hasil pemeriksaan fisik',40).toLowerCase()
+      check(['available','condition_changed','damaged','missing'].includes(outcome),'Hasil pemeriksaan fisik tidak valid.',400)
+      const note = b.note ? field(b.note,'catatan pemeriksaan fisik',500) : ''
+      if (outcome === 'available') {
+        i.physicalCheckRequired = false
+        i.physicalCheckNote = note || `Dikonfirmasi tersedia oleh ${u.name}`
+        record(i, `Petugas (${u.name}) mengonfirmasi keberadaan fisik barang masih tersedia`)
+        audit(u, 'staff_physical_check', 'report', i.id, i.physicalCheckNote, 'success', { outcome })
+      } else if (outcome === 'condition_changed') {
+        i.physicalCheckRequired = false
+        i.physicalCheckNote = note || 'Kondisi fisik barang berubah'
+        record(i, `Petugas (${u.name}) mencatat perubahan kondisi fisik barang`)
+        audit(u, 'staff_physical_check', 'report', i.id, i.physicalCheckNote, 'success', { outcome })
+      } else {
+        check(note, 'Alasan dan kronologi insiden wajib diisi untuk barang rusak atau hilang.')
+        i.physicalCheckRequired = true
+        i.physicalCheckNote = `[${outcome === 'missing' ? 'HILANG' : 'RUSAK'}] ${note}`
+        i.handoverHeld = true
+        i.handoverHoldReason = `Insiden penyimpanan (${outcome === 'missing' ? 'barang tidak ditemukan' : 'barang rusak'}) dilaporkan oleh ${u.name}: ${note}`
+        for (const cl of i.claims) if (cl.pickup) cl.pickup = null
+        record(i, `Petugas (${u.name}) melaporkan insiden penyimpanan (${outcome === 'missing' ? 'barang hilang' : 'barang rusak'})`)
+        notify('admin', i, `Insiden penyimpanan dilaporkan petugas (${u.name}) pada ${i.name}.`, null, '/admin')
+        for (const cl of i.claims) notify(cl.actor, i, 'Proses pengembalian ditahan sementara karena pemeriksaan kondisi fisik barang.')
+        audit(u, 'staff_storage_incident', 'report', i.id, note, 'success', { outcome })
+      }
+      return
     }
     if(action==='archive'){
       allow(u.role==='admin')
@@ -343,7 +373,10 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       i.depositAttempts=(i.depositAttempts || 0)+1
       check(b.code===i.deposit,'Kode penitipan tidak sesuai.')
       const prevCustodian = i.custodian
-      i.target=null;i.deposit=null;i.custodian=u.id;i.storage=services[u.id]?.location;record(i,'Titipan diterima oleh '+u.name);notify(i.author,i,'Petugas telah menerima titipan.')
+      i.target=null;i.deposit=null;i.custodian=u.id;i.serviceUnitId=u.serviceUnitId || u.id;i.storage=(b.storage ? field(b.storage,'lokasi penyimpanan',160) : null) || services[i.serviceUnitId]?.location || services[u.id]?.location
+      if (b.conditionNote) i.physicalCheckNote = field(b.conditionNote,'catatan kondisi awal',500)
+      record(i,'Titipan diterima oleh '+u.name);notify(i.author,i,'Petugas telah menerima titipan.')
+      audit(u,'deposit_received','report',i.id,i.storage || 'Diterima petugas','success',{serviceUnitId:i.serviceUnitId})
       const notifiedTransfer = new Set([u.id, i.author, prevCustodian])
       for (const cl of i.claims) {
         if (cl.state === 'Menunggu' && !notifiedTransfer.has(cl.actor)) {
@@ -380,7 +413,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     }
     const c=i.claims.find(c=>c.id===b.claim)
     check(c,'Klaim tidak ditemukan.',404)
-    const mine=u.id===c.actor, holds=u.id===i.custodian, mediator=u.role==='admin' && i.arbitration
+    const mine=u.id===c.actor, holds=isItemCustodian(u, i), mediator=u.role==='admin' && i.arbitration
     if(action==='message'){
       // Admin dilarang menulis langsung ke chat asli pengguna; gunakan ruang mediasi resmi (mediation-note)
       if (u.role === 'admin') {
