@@ -326,7 +326,16 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       i.target=b.to;i.depositAttempts=0;i.deposit=digits();record(i,'Penemu mengajukan penitipan');return
     }
     if(action==='cancel-deposit'){
-      allow(u.id===i.custodian && !!i.target);i.target=null;i.deposit=null;record(i,'Permintaan penitipan dibatalkan sebelum penerimaan');return
+      allow(u.id===i.custodian && !!i.target);i.target=null;i.deposit=null;i.depositAttempts=0;record(i,'Permintaan penitipan dibatalkan sebelum penerimaan');return
+    }
+    if(action==='reject-deposit'){
+      allow(i.target===u.id && u.role==='staff')
+      const reason=field(b.reason,'alasan penolakan penitipan',500)
+      i.target=null;i.deposit=null;i.depositAttempts=0
+      record(i,'Petugas menolak penitipan barang')
+      notify(i.author,i,'Permintaan penitipan ditolak petugas. Tanggung jawab tetap pada penemu.')
+      audit(u,'deposit_rejected','report',i.id,reason,'success')
+      return
     }
     if(action==='receive'){
       allow(i.target===u.id && u.role==='staff')
@@ -335,10 +344,18 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       check(b.code===i.deposit,'Kode penitipan tidak sesuai.')
       const prevCustodian = i.custodian
       i.target=null;i.deposit=null;i.custodian=u.id;i.storage=services[u.id]?.location;record(i,'Titipan diterima oleh '+u.name);notify(i.author,i,'Petugas telah menerima titipan.')
+      const notifiedTransfer = new Set([u.id, i.author, prevCustodian])
+      for (const cl of i.claims) {
+        if (cl.state === 'Menunggu' && !notifiedTransfer.has(cl.actor)) {
+          notifiedTransfer.add(cl.actor)
+          notify(cl.actor, i, `Barang telah dititipkan ke ${u.name}. Verifikasi klaim dilanjutkan oleh petugas.`, null, `/klaim/${i.id}/chat?klaim=${cl.id}`)
+        }
+      }
       for (const chat of directChats) {
         if (chat.itemId === i.id) {
           for (const pid of chat.participants) {
-            if (pid !== u.id && pid !== i.author && pid !== prevCustodian) {
+            if (!notifiedTransfer.has(pid)) {
+              notifiedTransfer.add(pid)
               notify(pid, i, `Barang telah dititipkan ke ${u.name}. Komunikasi selanjutnya diarahkan ke petugas.`)
             }
           }
@@ -418,11 +435,19 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       for(const other of i.claims)if(other.state==='Disetujui'){other.version++;other.state='Menunggu';other.waitSince=Date.now();other.reminder=0;notify(other.actor,i,'Persetujuan ditinjau kembali karena keberatan.')}
       record(i,'Keberatan diteruskan ke admin');notify('admin',i,'Ada keberatan untuk ditinjau.');return
     }
+    if(action==='cancel-claim'){
+      allow(mine)
+      check(c.state==='Menunggu' && !c.pickup,'Hanya klaim yang masih menunggu dan belum masuk serah terima yang dapat dibatalkan.')
+      c.version++;c.state='Dibatalkan';c.reason=b.reason ? field(b.reason,'alasan pembatalan klaim',500) : 'Dibatalkan oleh pengaju'
+      record(i,'Pengaju membatalkan pengajuan klaim')
+      notify(i.custodian,i,'Pengaju membatalkan klaimnya.',null,`/barang/${i.id}`)
+      return
+    }
     if(action==='approve' || action==='reject'){
       allow(!mine && (i.arbitration?mediator:holds))
       check(c.state==='Menunggu','Keputusan sudah berubah.')
       check(b.version===c.version,'Berkas klaim berubah. Baca bukti dan pesan terbaru dahulu.')
-      if(action==='approve')check(!i.claims.some(other=>other!==c && other.state!=='Ditolak'),'Tinjau dan beri alasan pada setiap klaim pesaing sebelum menyetujui satu pemilik.')
+      if(action==='approve')check(!i.claims.some(other=>other!==c && other.state!=='Ditolak' && other.state!=='Dibatalkan'),'Tinjau dan beri alasan pada setiap klaim pesaing sebelum menyetujui satu pemilik.')
       const reason=field(b.reason,'alasan keputusan')
       const appealWindowMs = currentSettings().appealWindowMinutes * 60_000
       c.version++;c.waitUntil=action==='approve' && i.claims.some(other=>other!==c && other.state==='Ditolak') ? Date.now()+appealWindowMs : 0
@@ -441,14 +466,19 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     check(!i.handoverHeld,'Proses serah terima sedang ditahan oleh admin.')
     if(action==='accept'){
       allow(mine);check(!c.waitUntil || Date.now()>=c.waitUntil,'Masa pengajuan keberatan belum selesai.');check(!c.pickup,'Penerimaan sudah dicatat.')
-      c.pickup={code:digits(),attempts:0};record(i,'Pemilik mengonfirmasi pemeriksaan dan penerimaan fisik');notify(i.custodian,i,'Pemilik telah menerima barang.',null,`/serah-terima/${i.id}`);return
+      const ttlMs = currentSettings().pickupCodeTtlHours * 3_600_000
+      c.pickup={code:digits(),attempts:0,expiresAt:Date.now()+ttlMs};record(i,'Pemilik mengonfirmasi pemeriksaan dan penerimaan fisik');notify(i.custodian,i,'Pemilik telah menerima barang.',null,`/serah-terima/${i.id}`);return
     }
     if(action==='renew'){
-      allow(mine);check(c.pickup?.attempts>=5,'Kode masih aktif.')
-      c.pickup={code:digits(),attempts:0};return
+      allow(mine)
+      const expired = Boolean(c.pickup?.expiresAt && Date.now() > c.pickup.expiresAt)
+      check(c.pickup?.attempts>=5 || expired,'Kode masih aktif.')
+      const ttlMs = currentSettings().pickupCodeTtlHours * 3_600_000
+      c.pickup={code:digits(),attempts:0,expiresAt:Date.now()+ttlMs};return
     }
     check(action==='handover','Tindakan tidak dikenal.',400);allow(holds && !mine)
     check(c.pickup && c.pickup.attempts<5,'Pemilik perlu mengonfirmasi penerimaan atau memperbarui kode.')
+    check(!c.pickup.expiresAt || Date.now()<=c.pickup.expiresAt,'Kode pengambilan telah kedaluwarsa. Pemilik perlu menerbitkan kode baru.')
     c.pickup.attempts++;check(c.pickup.code===b.code,'Kode pengambilan salah.')
     c.pickup=null;i.returned=true;record(i,'Penyimpan mengonfirmasi penyerahan. Barang dikembalikan.')
     const lost=items.find(l=>l.id===i.linkedLost)

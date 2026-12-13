@@ -110,6 +110,7 @@ export function buildClaimTracking(item, claim, now = Date.now()) {
   const closed = Boolean(item.returned)
   const isApproved = claim.state === 'Disetujui'
   const isRejected = claim.state === 'Ditolak'
+  const isCancelled = claim.state === 'Dibatalkan'
   const inAppealWindow = Boolean(isApproved && claim.waitUntil && claim.waitUntil > now)
   const inDispute = Boolean(item.handoverHeld || claim.appeal)
   const inMediation = Boolean(item.arbitration && claim.state === 'Menunggu')
@@ -118,6 +119,8 @@ export function buildClaimTracking(item, claim, now = Date.now()) {
   let claimStatus
   if (closed && isApproved) {
     claimStatus = { code: 'completed', label: 'Selesai', tone: 'success' }
+  } else if (isCancelled) {
+    claimStatus = { code: 'cancelled', label: 'Dibatalkan', tone: 'neutral' }
   } else if (isRejected) {
     claimStatus = { code: 'rejected', label: 'Ditolak', tone: 'danger' }
   } else if (claim.appeal) {
@@ -138,7 +141,15 @@ export function buildClaimTracking(item, claim, now = Date.now()) {
 
   // 5-step Claim Progress: Pengajuan -> Verifikasi -> Keputusan -> Serah Terima -> Selesai
   let steps
-  if (isRejected) {
+  if (isCancelled) {
+    steps = [
+      { id: 'submit', label: 'Pengajuan', state: 'done' },
+      { id: 'verify', label: 'Dibatalkan', state: 'failed' },
+      { id: 'decide', label: 'Keputusan', state: 'upcoming' },
+      { id: 'handover', label: 'Serah Terima', state: 'upcoming' },
+      { id: 'done', label: 'Selesai', state: 'upcoming' },
+    ]
+  } else if (isRejected) {
     steps = [
       { id: 'submit', label: 'Pengajuan', state: 'done' },
       { id: 'verify', label: 'Verifikasi', state: 'done' },

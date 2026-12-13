@@ -29,8 +29,19 @@ export function Staff({ role, items, act }) {
     <div className="section-tabs" role="group" aria-label="Status penitipan">{Object.entries(groups).map(([label, list]) => <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>{label}<span>{list.length}</span></button>)}</div>
     <section className="box inventory" aria-label="Daftar titipan">{groups[filter].map(i => <article className="inventory-row" key={i.id}>
       <ItemName item={i}/><span className="stock-status">{i.status}</span>
-      {i.receive ? <form className="compact-action" onSubmit={e => { e.preventDefault(); act(i.id, 'receive', { code: new FormData(e.currentTarget).get('code') }) }}>
-        <input name="code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} aria-label={'Kode penitipan ' + i.name} placeholder="Kode 6 digit" required/><button className="btn sm">Terima titipan</button></form> : <Link className="detail-action" to={'/barang/' + i.id}>Lihat detail <ChevronRight size={16}/></Link>}
+      {i.receive ? <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        <form className="compact-action" onSubmit={e => { e.preventDefault(); act(i.id, 'receive', { code: new FormData(e.currentTarget).get('code') }) }}>
+          <input name="code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} aria-label={'Kode penitipan ' + i.name} placeholder="Kode 6 digit" required/><button className="btn sm">Terima titipan</button>
+        </form>
+        <button
+          type="button"
+          className="btn alt sm"
+          onClick={async () => {
+            const reason = window.prompt(`Alasan penolakan penitipan "${i.name}":`)
+            if (reason && reason.trim()) await act(i.id, 'reject-deposit', { reason: reason.trim() })
+          }}
+        >Tolak</button>
+      </div> : <Link className="detail-action" to={'/barang/' + i.id}>Lihat detail <ChevronRight size={16}/></Link>}
     </article>)}{!groups[filter].length && <p className="empty-line">Belum ada barang dalam daftar ini.</p>}</section>
   </Need>
 }

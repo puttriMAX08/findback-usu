@@ -149,6 +149,21 @@ export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
       <label>Alasan pembatalan<textarea value={reason} onChange={e => setReason(e.target.value)} maxLength={500}/></label>
       <button className="btn alt sm" disabled={!reason.trim()} onClick={() => decide('revoke-approval')}>Cabut persetujuan</button></section>}
     {!closed && claim.mine && claim.state === 'Ditolak' && !claim.appeal && !item.handoverStarted && <section>{item.appealUntil > Date.now() && <p className="note">Serah terima ditahan hingga {new Date(item.appealUntil).toLocaleTimeString('id-ID')}. Kamu dapat meminta admin meninjau keputusan.</p>}<label>Alasan keberatan untuk admin<textarea value={reason} onChange={e => setReason(e.target.value)}/></label><button className="btn alt" disabled={!reason.trim()} onClick={() => decide('appeal')}>Ajukan keberatan</button></section>}
+    {!closed && claim.mine && claim.state === 'Menunggu' && !claim.pickup && (
+      <section style={{ marginTop: 12 }}>
+        <button
+          type="button"
+          className="btn alt sm"
+          onClick={async () => {
+            if (window.confirm('Batalkan pengajuan klaim ini? Riwayat klaim tetap tersimpan.')) {
+              await act(id, 'cancel-claim', { claim: claim.id })
+            }
+          }}
+        >
+          Batalkan pengajuan klaim
+        </button>
+      </section>
+    )}
     {!closed && !isAdmin && claim.state === 'Disetujui' && (claim.mine || item.holds) && <p><Link className="btn" to={'/serah-terima/' + id}>Lanjut ke serah terima</Link></p>}
   </div>
 }

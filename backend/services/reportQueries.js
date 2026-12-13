@@ -116,6 +116,7 @@ export function createReportQueries({
       photoModeration: isAdmin && !i.cancelled && (hasPhoto || i.photoReviewRequired)
         ? { hasPhoto, moderated, pending: hasPhoto && i.photoReviewRequired && !moderated } : undefined,
       inArchive: inArchive(i),
+      returned: !!i.returned,
       inactive: !!i.inactive,
       hiddenFromPublic: !!i.hiddenFromPublic,
       hiddenReason: (isAdmin || mine) ? (i.hiddenReason || '') : undefined,
