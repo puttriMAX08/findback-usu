@@ -179,16 +179,16 @@ export function createPgWaOutbox(pool, provider = createWhatsAppProvider()) {
     }
   }
 
-  async function enqueue({ recipientId, whatsapp, eventType, params = [], internalPath, idempotencyKey }) {
+  async function enqueue({ recipientId, whatsapp, eventType, params = [], internalPath, idempotencyKey }, db = pool) {
     try {
       if (!whatsapp || !WA_TEMPLATES[eventType]) return null
       const tpl = WA_TEMPLATES[eventType]
       if (recipientId && !tpl.mandatory) {
-        const pref = await getPreference(pool, recipientId, eventType)
+        const pref = await getPreference(db, recipientId, eventType)
         if (!pref.waEnabled) return null
       }
       if (!tpl.mandatory) {
-        const limitRes = await pool.query(
+        const limitRes = await db.query(
           `SELECT count(*)::int AS total FROM wa_outbox
            WHERE recipient_whatsapp = $1 AND event_type <> 'otp' AND created_at > now() - interval '1 hour'`,
           [whatsapp],
@@ -198,31 +198,44 @@ export function createPgWaOutbox(pool, provider = createWhatsAppProvider()) {
 
       const rendered = renderSafeTemplate(eventType, params, internalPath)
       const key = idempotencyKey || `${eventType}:${recipientId || whatsapp}:${Date.now()}:${randomUUID()}`
-      const inserted = await pool.query(
-        `INSERT INTO wa_outbox (
-           id, idempotency_key, recipient_id, recipient_whatsapp, event_type,
-           template_name, template_category, template_params, rendered_body,
-           internal_path, status, provider
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,'queued',$11)
-         ON CONFLICT (idempotency_key) DO NOTHING
-         RETURNING *`,
-        [
-          randomUUID(),
-          key,
-          recipientId || null,
-          whatsapp,
-          eventType,
-          rendered.templateName,
-          rendered.templateCategory,
-          JSON.stringify(rendered.templateParams),
-          rendered.renderedBody,
-          rendered.internalPath,
-          provider.name,
-        ],
-      )
-      const row = inserted.rows[0]
+      const inTx = db !== pool
+      if (inTx) await db.query('SAVEPOINT wa_outbox_sp')
+      let row = null
+      try {
+        const inserted = await db.query(
+          `INSERT INTO wa_outbox (
+             id, idempotency_key, recipient_id, recipient_whatsapp, event_type,
+             template_name, template_category, template_params, rendered_body,
+             internal_path, status, provider
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,'queued',$11)
+           ON CONFLICT (idempotency_key) DO NOTHING
+           RETURNING *`,
+          [
+            randomUUID(),
+            key,
+            recipientId || null,
+            whatsapp,
+            eventType,
+            rendered.templateName,
+            rendered.templateCategory,
+            JSON.stringify(rendered.templateParams),
+            rendered.renderedBody,
+            rendered.internalPath,
+            provider.name,
+          ],
+        )
+        row = inserted.rows[0] || null
+        if (inTx) await db.query('RELEASE SAVEPOINT wa_outbox_sp')
+      } catch (err) {
+        if (inTx) await db.query('ROLLBACK TO SAVEPOINT wa_outbox_sp').catch(() => {})
+        throw err
+      }
       if (!row) return null
-      await deliverRow(row)
+      if (inTx) {
+        setTimeout(() => { void processDue().catch(() => {}) }, 50)
+      } else {
+        await deliverRow(row)
+      }
       return row
     } catch (error) {
       // Kegagalan kirim/outbox tidak pernah membatalkan transaksi bisnis utama

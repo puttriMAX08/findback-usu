@@ -50,3 +50,16 @@ Konfigurasi `vercel.json` ditujukan untuk API dengan direktori proyek `backend/`
 ## Keterbatasan Sesi (Ditunda ke P2)
 
 Saat ini autentikasi sesi menggunakan header `Authorization: Bearer <token>` dengan masa berlaku 24 jam (`expires_at`), pembatasan percobaan login + penguncian sementara 15 menit, pencabutan sesi tunggal/massal (`DELETE /api/session`, `DELETE /api/sessions`), dan migrasi hash sandi otomatis ke `bcrypt`. Migrasi penyimpanan token ke cookie `HttpOnly` + proteksi CSRF dicatat sebagai keterbatasan dan ditunda ke tahap P2.
+
+
+## Tata Kelola Admin, CBAC Chat & Audit Log
+
+- **Case-Based Access Control (CBAC)**: Admin tidak memiliki akses bebas membaca percakapan pengguna. Akses baca sementara (`read-only`, berlaku sesuai `chatAccessTtlMinutes`) hanya dapat diberikan melalui `POST /api/admin/cases/chat-access` pada kasus aktif (`arbitration`, `appeal`, `complaint`, `sla_escalation`) dengan alasan wajib, memberi notifikasi kepada pihak terkait, tercatat di `audit_logs`, dan otomatis dicabut saat kasus selesai atau masa akses berakhir. Admin berkomunikasi lewat ruang mediasi resmi (`mediation-note`) tanpa menyamar sebagai pengguna.
+- **Endpoint Admin**:
+  - `POST /api/admin/accounts/:id/action` (`warn`, `restrict`, `unrestrict`, `suspend`, `reactivate`)
+  - `POST /api/admin/staff/:id/assign-service`
+  - `POST /api/admin/services`, `POST /api/admin/services/:id/update`, `POST /api/admin/services/:id/toggle`, `DELETE /api/admin/services/:id`
+  - `POST /api/admin/cases/chat-access`, `POST /api/admin/cases/chat-access/:id/revoke`
+  - `POST /api/admin/settings`
+  - Moderasi granular & penahanan serah terima lewat `POST /api/items/:id/:action` (`moderate-report`, `hold-handover`, `release-handover`, `revoke-approval`, `mediation-note`, `reject-all-claims`, `complaint-note`).
+- **Audit Log**: Bersifat *append-only* (`audit_logs`) tanpa endpoint hapus/ubah, serta menyaring semua field sensitif (`password`, `token`, `otp`, `pickup`, `code`, `secret`, `messages`).
