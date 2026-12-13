@@ -2,15 +2,15 @@ import PhotoInput from '../components/PhotoInput'
 import { ItemArt } from '../components/ItemCard'
 import ClaimConversation from '../components/ClaimConversation'
 import { useEffect, useRef, useState } from 'react'
-import { Link,useNavigate,useParams,useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
-export function Claim({items,act}) {
-  const [attachment,setAttachment]=useState()
-  const {id}=useParams(),nav=useNavigate(),item=items.find(i=>i.id==id)
-  if(!item?.canClaim)return <p>Klaim baru tidak tersedia. <Link to={'/barang/'+id}>Lihat detail barang</Link></p>
-  return <form className="box narrow" onSubmit={async e=>{
-    e.preventDefault();const evidence=new FormData(e.currentTarget).get('evidence')
-    if(await act(id,'claim',{evidence,attachment}))nav('/barang/'+id)
+export function Claim({ items, act }) {
+  const [attachment, setAttachment] = useState()
+  const { id } = useParams(), nav = useNavigate(), item = items.find(i => i.id == id)
+  if (!item?.canClaim) return <p>Klaim baru tidak tersedia. <Link to={'/barang/' + id}>Lihat detail barang</Link></p>
+  return <form className="box narrow" onSubmit={async e => {
+    e.preventDefault(); const evidence = new FormData(e.currentTarget).get('evidence')
+    if (await act(id, 'claim', { evidence, attachment })) nav('/barang/' + id)
   }}><h1>Ajukan klaim</h1>
     <ItemArt item={item}/>
     <p><b>{item.name}</b> · {item.loc}</p>
@@ -18,22 +18,45 @@ export function Claim({items,act}) {
     <PhotoInput label="Foto bukti (privat, opsional)" preview={attachment} onChange={setAttachment}/><p className="note">Jika beberapa orang mengajukan klaim, admin akan membandingkan bukti masing-masing.</p><button className="btn">Kirim klaim</button></form>
 }
 
-export function Chat({items,act,sendClaimMessage}) {
-  const {id}=useParams(),[query]=useSearchParams(),item=items.find(i=>i.id==id)
-  const claim=item?.claims.find(c=>c.id===query.get('klaim'))
-  const [reason,setReason]=useState('')
-  const markedRef=useRef('')
-  useEffect(()=>{
-    if(!claim || !claim.unread)return
-    const key=`${claim.id}:${claim.messages.length}`
-    if(markedRef.current===key)return
-    markedRef.current=key
-    act(id,'read-chat',{claim:claim.id})
-  },[id,claim,act])
-  if(!claim)return <p>Klaim tidak tersedia untuk akun ini. <Link to={'/barang/'+id}>Kembali ke barang</Link></p>
-  const closed=item.status==='Dikembalikan'
-  async function decide(action){if(await act(id,action,{claim:claim.id,reason,version:claim.version}))setReason('')}
-  return <div className="box narrow case-file"><small className="eyebrow">{claim.state}</small><h1>Verifikasi klaim</h1><Link to={'/barang/'+id}>{item.name}</Link>
+export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
+  const { id } = useParams(), [query] = useSearchParams(), item = items.find(i => i.id == id)
+  const claim = item?.claims.find(c => c.id === query.get('klaim'))
+  const [reason, setReason] = useState('')
+  const [mediationText, setMediationText] = useState('')
+  const [accessReason, setAccessReason] = useState('')
+  const [accessCaseType, setAccessCaseType] = useState('arbitration')
+  const markedRef = useRef('')
+
+  useEffect(() => {
+    if (!claim || !claim.unread || claim.chatReadOnly) return
+    const key = `${claim.id}:${claim.messages.length}`
+    if (markedRef.current === key) return
+    markedRef.current = key
+    act(id, 'read-chat', { claim: claim.id })
+  }, [id, claim, act])
+
+  if (!claim) return <p>Klaim tidak tersedia untuk akun ini. <Link to={'/barang/' + id}>Kembali ke barang</Link></p>
+  const closed = item.status === 'Dikembalikan'
+  const isAdmin = role === 'admin'
+
+  async function decide(action) {
+    if (await act(id, action, { claim: claim.id, reason, version: claim.version })) setReason('')
+  }
+  async function sendMediation(e) {
+    e.preventDefault()
+    if (!mediationText.trim()) return
+    if (await act(id, 'mediation-note', { claim: claim.id, text: mediationText.trim() })) setMediationText('')
+  }
+  async function requestAccess(e) {
+    e.preventDefault()
+    if (!accessReason.trim()) return
+    if (await grantChatAccess({ reportId: item.id, claimId: claim.id, caseType: accessCaseType, reason: accessReason.trim() })) {
+      setAccessReason('')
+    }
+  }
+
+  return <div className="box narrow case-file"><small className="eyebrow">{claim.state}</small><h1>Verifikasi klaim</h1><Link to={'/barang/' + id}>{item.name}</Link>
+    {item.handoverHeld && <p className="notice-error">Serah terima sedang ditahan oleh admin: {item.handoverHoldReason}</p>}
     <div className="photo-compare">
       <div className="photo-card"><small className="eyebrow">Foto barang</small>{item.photo ? <img className="evidence-photo" src={item.photo} alt={'Foto barang ' + item.name}/> : <ItemArt item={item}/>}</div>
       <div className="photo-card"><small className="eyebrow">Foto bukti pengaju</small>{claim.attachment ? <img className="evidence-photo" src={claim.attachment} alt="Foto bukti kepemilikan"/> : <p className="meta">Pengaju tidak melampirkan foto bukti.</p>}</div>
@@ -41,11 +64,66 @@ export function Chat({items,act,sendClaimMessage}) {
     <h2>Bukti pengaju</h2><p>{claim.evidence}</p>{item.secret && <p className="note">Catatan rahasia penemu · {item.secret}</p>}
     {claim.reason && <p><b>Alasan keputusan terakhir</b><br/>{claim.reason}</p>}
     {claim.appeal && <p><b>Keberatan pengaju</b><br/>{claim.appeal}</p>}
-    <ClaimConversation key={claim.id} item={item} claim={claim} closed={closed} send={sendClaimMessage}/>
-    {!closed && item.reviewer && claim.state==='Menunggu' && <section><h2>Keputusan verifikasi</h2>
-      <label>Alasan berdasarkan bukti<textarea value={reason} onChange={e=>setReason(e.target.value)} maxLength={1000}/></label>
-      <div className="row"><button className="btn" disabled={!reason.trim()} onClick={()=>decide('approve')}>Setujui klaim</button><button className="btn alt" disabled={!reason.trim()} onClick={()=>decide('reject')}>Tolak klaim</button></div></section>}
-    {!closed && claim.mine && claim.state==='Ditolak' && !claim.appeal && !item.handoverStarted && <section>{item.appealUntil>Date.now() && <p className="note">Serah terima ditahan hingga {new Date(item.appealUntil).toLocaleTimeString('id-ID')}. Kamu dapat meminta admin meninjau keputusan.</p>}<label>Alasan keberatan untuk admin<textarea value={reason} onChange={e=>setReason(e.target.value)}/></label><button className="btn alt" disabled={!reason.trim()} onClick={()=>decide('appeal')}>Ajukan keberatan</button></section>}
-    {!closed && claim.state==='Disetujui' && (claim.mine || item.holds) && <p><Link className="btn" to={'/serah-terima/'+id}>Lanjut ke serah terima</Link></p>}
+
+    {claim.mediationNotes?.length > 0 && (
+      <section className="box" style={{ marginBlock: 12 }}>
+        <h2>Ruang Mediasi Resmi (Admin)</h2>
+        <ul className="log">{claim.mediationNotes.map((n, idx) => (
+          <li key={n.id || idx}><b>{n.adminName || 'Admin'}</b> · <small>{n.time}</small><br/>{n.text}</li>
+        ))}</ul>
+      </section>
+    )}
+
+    {isAdmin ? (
+      <section className="box" style={{ marginBlock: 12 }}>
+        <h2>Percakapan klaim (Perlindungan Privasi / CBAC)</h2>
+        {claim.chatAccessGranted ? (
+          <>
+            <p className="note">Akses baca sementara aktif hingga {new Date(claim.chatAccessExpiresAt).toLocaleTimeString('id-ID')}. Admin hanya dapat membaca (read-only) dan tidak dapat mengubah atau mengirim pesan atas nama pengguna.</p>
+            <ClaimConversation key={claim.id} item={item} claim={claim} closed={true} send={sendClaimMessage}/>
+          </>
+        ) : (
+          <>
+            <p className="meta">Metadata: {claim.messageCount || 0} pesan · Pesan terakhir: {claim.lastMessageAt || 'Belum ada pesan'}.</p>
+            <p className="note">Isi percakapan disembunyikan secara default. Untuk membaca percakapan asli, ajukan akses berbasis kasus dengan alasan sah (pengguna akan diberi notifikasi dan tercatat di audit log).</p>
+            <form onSubmit={requestAccess}>
+              <div className="field-pair">
+                <label>Dasar kasus
+                  <select value={accessCaseType} onChange={e => setAccessCaseType(e.target.value)}>
+                    <option value="arbitration">Persaingan klaim (Mediasi)</option>
+                    <option value="appeal">Pemeriksaan keberatan</option>
+                    <option value="complaint">Penanganan pengaduan</option>
+                    <option value="sla_escalation">Eskalasi klaim tertunda (SLA)</option>
+                  </select>
+                </label>
+                <label>Alasan akses baca (wajib)
+                  <input value={accessReason} onChange={e => setAccessReason(e.target.value)} maxLength={500} placeholder="Jelaskan relevansi pemeriksaan chat" required/>
+                </label>
+              </div>
+              <button className="btn alt sm" style={{ marginTop: 8 }} disabled={!accessReason.trim()}>Buka akses baca sementara</button>
+            </form>
+          </>
+        )}
+        {!closed && (
+          <form onSubmit={sendMediation} style={{ marginTop: 14 }}>
+            <label>Kirim catatan / permintaan keterangan resmi sebagai Admin
+              <textarea value={mediationText} onChange={e => setMediationText(e.target.value)} rows={2} maxLength={1000} placeholder="Tulis pertanyaan resmi untuk pengaju atau penyimpan…"/>
+            </label>
+            <button className="btn alt sm" disabled={!mediationText.trim()}>Kirim pesan mediasi Admin</button>
+          </form>
+        )}
+      </section>
+    ) : (
+      <ClaimConversation key={claim.id} item={item} claim={claim} closed={closed} send={sendClaimMessage}/>
+    )}
+
+    {!closed && item.reviewer && claim.state === 'Menunggu' && <section><h2>Keputusan verifikasi</h2>
+      <label>Alasan berdasarkan bukti<textarea value={reason} onChange={e => setReason(e.target.value)} maxLength={1000}/></label>
+      <div className="row"><button className="btn" disabled={!reason.trim()} onClick={() => decide('approve')}>Setujui klaim</button><button className="btn alt" disabled={!reason.trim()} onClick={() => decide('reject')}>Tolak klaim</button></div></section>}
+    {!closed && isAdmin && claim.state === 'Disetujui' && <section><h2>Pembatalan persetujuan (sebelum serah terima)</h2>
+      <label>Alasan pembatalan<textarea value={reason} onChange={e => setReason(e.target.value)} maxLength={500}/></label>
+      <button className="btn alt sm" disabled={!reason.trim()} onClick={() => decide('revoke-approval')}>Cabut persetujuan</button></section>}
+    {!closed && claim.mine && claim.state === 'Ditolak' && !claim.appeal && !item.handoverStarted && <section>{item.appealUntil > Date.now() && <p className="note">Serah terima ditahan hingga {new Date(item.appealUntil).toLocaleTimeString('id-ID')}. Kamu dapat meminta admin meninjau keputusan.</p>}<label>Alasan keberatan untuk admin<textarea value={reason} onChange={e => setReason(e.target.value)}/></label><button className="btn alt" disabled={!reason.trim()} onClick={() => decide('appeal')}>Ajukan keberatan</button></section>}
+    {!closed && !isAdmin && claim.state === 'Disetujui' && (claim.mine || item.holds) && <p><Link className="btn" to={'/serah-terima/' + id}>Lanjut ke serah terima</Link></p>}
   </div>
 }

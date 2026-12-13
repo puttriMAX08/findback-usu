@@ -109,6 +109,33 @@ export function createPrivateControllers(store) {
     async reviewRegistration(req, res) {
       res.json(await store.reviewRegistration(req.actor, req.params.id, req.body || {}))
     },
+    async adminAccountAction(req, res) {
+      res.json(await store.adminAccountAction(req.actor, req.params.id, req.body || {}))
+    },
+    async assignStaffService(req, res) {
+      res.json(await store.assignStaffService(req.actor, req.params.id, req.body || {}))
+    },
+    async createFacultyService(req, res) {
+      res.status(201).json(await store.createFacultyService(req.actor, req.body || {}))
+    },
+    async updateFacultyService(req, res) {
+      res.json(await store.updateFacultyService(req.actor, req.params.id, req.body || {}))
+    },
+    async toggleFacultyService(req, res) {
+      res.json(await store.toggleFacultyService(req.actor, req.params.id, req.body || {}))
+    },
+    async deleteFacultyService(req, res) {
+      res.json(await store.deleteFacultyService(req.actor, req.params.id, req.body || {}))
+    },
+    async grantChatAccess(req, res) {
+      res.status(201).json(await store.grantChatAccess(req.actor, req.body || {}))
+    },
+    async revokeChatAccess(req, res) {
+      res.json(await store.revokeChatAccess(req.actor, req.params.id, req.body || {}))
+    },
+    async updateSystemSettings(req, res) {
+      res.json(await store.updateSystemSettings(req.actor, req.body || {}))
+    },
     async resolveIdentityDispute(req, res) {
       res.json(await store.resolveIdentityDispute(req.actor, req.params.id, req.body || {}))
     },

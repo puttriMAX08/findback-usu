@@ -362,8 +362,11 @@ test('Express menerima sesi dan memisahkan data privat lewat HTTP',async()=>{
     assert.equal((await download(finderToken)).status, 200)
     assert.equal((await download()).status, 401)
     assert.equal((await download(otherToken)).status, 404)
-    assert.equal((await download(adminToken)).status, 404)
+    assert.equal((await download(adminToken)).status, 403)
     assert.equal((await call('/items/3/claim', 'POST', {evidence: 'Bukti lain'}, otherToken)).status, 204)
+    // CBAC: meskipun masuk mediasi, admin wajib mengajukan akses kasus + alasan sebelum membaca lampiran chat
+    assert.equal((await download(adminToken)).status, 403)
+    assert.equal((await call('/admin/cases/chat-access', 'POST', {reportId: 3, claimId: claim, caseType: 'arbitration', reason: 'Pemeriksaan bukti persaingan'}, adminToken)).status, 201)
     assert.equal((await download(adminToken)).status, 200)
     assert.equal((await download(otherToken)).status, 404)
 

@@ -28,7 +28,7 @@ export function Navbar({ role, user, logout, unreadNotices = 0, matches = [], ch
           <NavLink to="/lapor/temuan">Lapor Temuan</NavLink>
         </>}
         {role && <>
-          <NavLink to="/chat"><MessageSquare size={16} />Chat{chatUnread > 0 && <span className="nav-badge chat-badge" aria-label={chatUnread + ' pesan baru'}>{chatUnread}</span>}</NavLink>
+          {role !== 'admin' && <NavLink to="/chat"><MessageSquare size={16} />Chat{chatUnread > 0 && <span className="nav-badge chat-badge" aria-label={chatUnread + ' pesan baru'}>{chatUnread}</span>}</NavLink>}
           <NavLink to="/notifikasi"><Bell size={16} />Notifikasi{alertCount > 0 && <span className="nav-badge" aria-label={alertCount + ' pemberitahuan'}>{alertCount}</span>}</NavLink>
         </>}
         {(role === 'user' || role === 'staff') && <NavLink to="/profil"><User size={16} />Profil</NavLink>}

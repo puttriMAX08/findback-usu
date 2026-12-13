@@ -7,8 +7,36 @@ export const services = {
   kebersihan: {name:'Layanan Kebersihan Fasilkom-TI', location:'Ruang petugas kebersihan'},
 }
 export const personal = u => ['user','staff'].includes(u?.role)
-export const canReadClaimChat = (u, item, claim) => Boolean(u &&
-  (u.id === claim.actor || u.id === item.custodian || (u.role === 'admin' && item.arbitration)))
+
+// CBAC (Case-Based Access Control):
+// - Pihak terlibat langsung (pengaju klaim atau penyimpan barang) selalu berhak membaca chat klaim.
+// - Admin TIDAK otomatis bisa membaca chat! Admin wajib memiliki chatAccessGrant aktif,
+//   belum kedaluwarsa, belum dicabut, dan terkait kasus yang masih terbuka pada laporan/klaim tersebut.
+export function hasActiveChatGrant(u, item, claim, grants = [], now = Date.now()) {
+  if (!u || u.role !== 'admin' || !item || !claim) return false
+  const caseOpen = Boolean(
+    item.arbitration ||
+    claim.appeal ||
+    (item.complaints || []).some(c => c.status !== 'RESOLVED' && !c.result) ||
+    (claim.reminder || 0) >= 72,
+  )
+  if (!caseOpen || item.archived || item.cancelled) return false
+  return grants.some(g =>
+    g.adminId === u.id &&
+    g.claimId === claim.id &&
+    g.reportId === item.id &&
+    !g.revokedAt &&
+    g.expiresAt > now,
+  )
+}
+
+export const canReadClaimChat = (u, item, claim, grants = [], now = Date.now()) => Boolean(
+  u && (u.id === claim.actor || u.id === item.custodian || hasActiveChatGrant(u, item, claim, grants, now)),
+)
+
+export const canWriteClaimChat = (u, item, claim) => Boolean(
+  u && (u.id === claim.actor || u.id === item.custodian),
+)
 export const inArchive = i => Boolean(i.returned || i.inactive || i.cancelled)
 export function hasTransaction(items, lost) {
   return items.some(i=>i.linkedLost===lost.id && !i.archived && !inArchive(i) &&
@@ -50,26 +78,32 @@ export function matching(lost, found) {
   }
 }
 
-export function updateDeadlines(items,notify,record) {
-  const now=Date.now()
+export function updateDeadlines(items, notify, record, settings = {}) {
+  const now = Date.now()
+  const lostR1 = settings.lostReminderFirstDays ?? 7
+  const lostR2 = settings.lostReminderSecondDays ?? 14
+  const lostArchive = settings.lostArchiveDays ?? 30
+  const claimR1 = settings.claimReminderFirstHours ?? 24
+  const claimR2 = settings.claimReminderSecondHours ?? 48
+  const claimEsc = settings.claimEscalationHours ?? 72
   for(const i of items){
     if(i.archived || inArchive(i))continue
     if(i.type==='hilang'){
       if(hasTransaction(items,i))continue
       const age=(now-i.lastActivity)/DAY
-      if(age>=30){
+      if(age>=lostArchive){
         i.inactive=true
         record(i,'Laporan kehilangan diarsipkan setelah 30 hari tanpa pembaruan')
         notify(i.author,i,'Laporan kehilangan masuk arsip. Aktifkan kembali jika barang masih dicari.')
       }else{
-        const day=age>=14?14:age>=7?7:0
+        const day=age>=lostR2?14:age>=lostR1?7:0
         if(day>(i.reminded || 0)){i.reminded=day;notify(i.author,i,'Sudah '+day+' hari. Konfirmasi apakah barang masih dicari.')}
       }
     }else{
       for(const c of i.claims){
         if(c.state!=='Menunggu')continue
         const hours=(now-c.waitSince)/(DAY/24)
-        const threshold=hours>=72?72:hours>=48?48:hours>=24?24:0
+        const threshold=hours>=claimEsc?72:hours>=claimR2?48:hours>=claimR1?24:0
         if(threshold<=(c.reminder || 0))continue
         c.reminder=threshold
         if(threshold===72){

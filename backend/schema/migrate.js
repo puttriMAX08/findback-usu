@@ -19,6 +19,7 @@ const files = [
   '006_m1b_auth_recovery.sql',
   '006_report_photo_moderation.sql',
   '007_m2_whatsapp_notifications.sql',
+  '008_admin_governance.sql',
   ...(withSeed ? ['002_seed.sql'] : []),
 ]
 

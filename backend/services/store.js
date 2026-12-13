@@ -4,14 +4,14 @@ import { chatImage } from '../schema/chatImage.js'
 import { allow, check, field } from '../utils/validation.js'
 import { digits, timestamp } from '../utils/transaction.js'
 import { createAccountsService } from './accounts.js'
-import { services, personal, inArchive, updateDeadlines, hasTransaction, canReadClaimChat } from './lifecycle.js'
+import { services, personal, inArchive, updateDeadlines, hasTransaction, canReadClaimChat, canWriteClaimChat } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
-import { isAccountActive } from '../utils/registration.js'
+import { ACCOUNT_STATUS, isAccountActive } from '../utils/registration.js'
 import { isKtmReport } from '../config/waTemplates.js'
 import { createMemoryWaOutbox } from './waOutbox.js'
 import { requirePhotoAdmin, checkPhotoRevision, photoBytes, photoDataUrl, validPhotoAreas, moderatePhoto, photoModeratedNotice } from './reportPhotos.js'
+import { MODERATION_CATEGORIES, COMPLAINT_CATEGORIES, resolveSettings, validateSettingUpdates, sanitizeAuditMetadata } from '../config/settings.js'
 
-const APPEAL_WINDOW_MS = 2 * 60_000 // Durasi singkat khusus simulasi kelas.
 const limitedFields = ['loc', 'desc']
 
 export function createStore(state = { accounts: new Map(), sessions: new Map(), notices: [], notifiedMatches: new Set(), submissions: new Map(), items: [], sequence: 0 }, { whatsappProvider } = {}) {
@@ -21,9 +21,43 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   if (!state.identityDisputes) state.identityDisputes = []
   if (!state.waOutbox) state.waOutbox = []
   if (!state.notificationPrefs) state.notificationPrefs = new Map()
+  if (!state.facultyServices) {
+    state.facultyServices = Object.entries(services).map(([id, s]) => ({
+      id, name: s.name, storageLocation: s.location, description: '', active: true,
+      primaryStaffId: state.accounts.has(id) ? id : null,
+    }))
+  }
+  if (!state.accountWarnings) state.accountWarnings = []
+  if (!state.chatAccessGrants) state.chatAccessGrants = []
+  if (!state.auditLogs) state.auditLogs = []
+  if (!state.systemSettings) state.systemSettings = {}
   const outbox = createMemoryWaOutbox(state, whatsappProvider)
   const { accounts, items, notices, notifiedMatches, submissions, directChats = [] } = state
   const { editMode, matchesFor, snapshot, search } = createReportQueries(state)
+  const currentSettings = () => resolveSettings(state.systemSettings)
+  const audit = (actor, action, targetType, targetId, reason = '', outcome = 'success', metadata = {}) => {
+    state.auditLogs.unshift({
+      id: state.auditLogs.length + 1,
+      actorId: actor?.id || null,
+      actorRole: actor?.role || 'system',
+      action,
+      targetType,
+      targetId: targetId != null ? String(targetId) : null,
+      reason: reason ? String(reason).slice(0, 500) : '',
+      outcome,
+      metadata: sanitizeAuditMetadata(metadata),
+      createdAt: Date.now(),
+    })
+  }
+  const revokeGrantsForReport = (reportId, reason, claimId = null) => {
+    const now = Date.now()
+    for (const g of state.chatAccessGrants) {
+      if (g.reportId === reportId && (!claimId || g.claimId === claimId) && !g.revokedAt) {
+        g.revokedAt = now
+        g.revokedReason = reason
+      }
+    }
+  }
   const activeAdminIds = () => [...accounts.values()].filter(a => a.role === 'admin' && isAccountActive(a)).map(a => a.id)
   const inferEvent = (text, matchKeyVal) => {
     if (matchKeyVal) return { eventType: 'match_found', params: item => [item.name] }
@@ -64,7 +98,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     item.lastActivity=Date.now()
     item.log.push(timestamp()+' — '+text)
   }
-  const sweep=()=>updateDeadlines(items,notify,record)
+  const sweep=()=>updateDeadlines(items,notify,record,currentSettings())
   function notifyMatches(report) {
     for(const {lost,found,score} of matchesFor(report)){
       const key=matchKey(lost.id,found.id)
@@ -75,7 +109,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   }
   function create(u,b) {
     sweep()
-    allow(isAccountActive(u) && ['user','staff'].includes(u.role))
+    allow(isAccountActive(u) && !u.restricted && ['user','staff'].includes(u.role))
     const key=b.requestId ? u.id+':'+field(b.requestId,'ID pengiriman',80) : null
     if(key && submissions.has(key))return submissions.get(key)
     const type=b.type, found=type==='temuan'
@@ -144,15 +178,81 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       return
     }
     if(action==='complain'){
-      allow(personal(u));check(i.returned && i.type==='temuan','Pengaduan ini untuk barang yang telah dikembalikan.')
-      check(!i.complaints.some(c=>c.actor===u.id),'Pengaduan Anda sudah tercatat.')
-      i.complaints.push({id:randomUUID(),actor:u.id,text:field(b.text,'dasar pengaduan'),result:''})
-      record(i,'Pengaduan pascapengembalian diterima');notify('admin',i,'Tinjau pengaduan pascapengembalian.');return
+      allow(personal(u) && !u.restricted)
+      check(i.returned || i.claims.length > 0 || i.arbitration, 'Pengaduan ini untuk barang yang memiliki transaksi atau telah dikembalikan.')
+      check(!i.complaints.some(c=>c.actor===u.id && !c.result),'Pengaduan Anda sudah tercatat.')
+      const category = COMPLAINT_CATEGORIES.some(cat => cat.id === b.category) ? b.category : 'salah_pengembalian'
+      i.complaints.push({id:randomUUID(),actor:u.id,category,status:'OPEN',notes:[],text:field(b.text,'dasar pengaduan'),result:''})
+      record(i,'Pengaduan diterima (' + category + ')');notify('admin',i,'Tinjau pengaduan pengguna.');return
+    }
+    if(action==='complaint-note'){
+      allow(u.role==='admin');const c=i.complaints.find(c=>c.id===b.id)
+      check(c && !c.result,'Pengaduan tidak tersedia atau sudah ditangani.')
+      const note=field(b.note,'catatan pemeriksaan',500)
+      c.status='INVESTIGATING';c.notes=c.notes || [];c.notes.push({by:u.name,text:note,time:timestamp()})
+      audit(u,'complaint_note','complaint',c.id,note,'success',{reportId:i.id})
+      return
     }
     if(action==='resolve-complaint'){
       allow(u.role==='admin');const c=i.complaints.find(c=>c.id===b.id)
       check(c && !c.result,'Pengaduan tidak tersedia atau sudah ditangani.')
-      c.result=field(b.reason,'hasil pemeriksaan');record(i,'Admin mencatat hasil pemeriksaan pengaduan');notify(c.actor,i,'Hasil pemeriksaan pengaduan tersedia.');return
+      const reason=field(b.reason,'hasil pemeriksaan')
+      c.result=reason;c.status='RESOLVED';c.resolvedBy=u.id
+      record(i,'Admin mencatat hasil pemeriksaan pengaduan');notify(c.actor,i,'Hasil pemeriksaan pengaduan tersedia.')
+      audit(u,'complaint_resolved','complaint',c.id,reason,'success',{reportId:i.id})
+      if (!i.arbitration && !i.complaints.some(x => !x.result)) revokeGrantsForReport(i.id, 'Pengaduan selesai')
+      return
+    }
+    if(action==='moderate-report'){
+      allow(u.role==='admin')
+      const mode=field(b.mode,'tindakan moderasi',40)
+      const reason=field(b.reason,'alasan moderasi',500)
+      const category = MODERATION_CATEGORIES.some(cat => cat.id === b.category) ? b.category : i.moderationCategory || null
+      if(mode==='hide'){ i.hiddenFromPublic=true; i.hiddenReason=reason; i.moderationCategory=category; record(i,'Laporan disembunyikan dari publik oleh admin') }
+      else if(mode==='unhide'){ i.hiddenFromPublic=false; i.hiddenReason=''; record(i,'Laporan ditampilkan kembali ke publik oleh admin') }
+      else if(mode==='restrict-claims'){ i.claimsRestricted=true; i.claimsRestrictedReason=reason; i.moderationCategory=category; record(i,'Penerimaan klaim baru dibatasi oleh admin') }
+      else if(mode==='unrestrict-claims'){ i.claimsRestricted=false; i.claimsRestrictedReason=''; record(i,'Pembatasan klaim baru dicabut oleh admin') }
+      else if(mode==='flag-physical-check'){ i.physicalCheckRequired=true; i.physicalCheckNote=reason; record(i,'Admin menandai barang perlu pemeriksaan fisik') }
+      else if(mode==='clear-physical-check'){ i.physicalCheckRequired=false; i.physicalCheckNote=''; record(i,'Pemeriksaan fisik barang dinyatakan selesai oleh admin') }
+      else check(false,'Mode moderasi tidak dikenal.',400)
+      notify(i.author,i,'Laporan Anda dimoderasi oleh admin (' + mode + ').')
+      audit(u,'report_moderated','report',i.id,reason,'success',{mode,category})
+      return
+    }
+    if(action==='hold-handover'){
+      allow(u.role==='admin');check(i.type==='temuan' && !i.returned,'Penahanan hanya untuk barang temuan aktif.')
+      const reason=field(b.reason,'alasan penahanan serah terima',500)
+      i.handoverHeld=true;i.handoverHoldReason=reason
+      for(const cl of i.claims) if(cl.pickup) cl.pickup=null
+      record(i,'Admin menahan proses serah terima')
+      for(const recipient of new Set([i.custodian, ...i.claims.map(cl=>cl.actor)])) notify(recipient,i,'Proses serah terima ditahan sementara oleh admin.')
+      audit(u,'handover_held','report',i.id,reason,'success')
+      return
+    }
+    if(action==='release-handover'){
+      allow(u.role==='admin');check(i.handoverHeld,'Serah terima tidak sedang ditahan.')
+      const reason=field(b.reason,'alasan pencabutan penahanan',500)
+      i.handoverHeld=false;i.handoverHoldReason=''
+      record(i,'Admin mencabut penahanan serah terima')
+      for(const recipient of new Set([i.custodian, ...i.claims.map(cl=>cl.actor)])) notify(recipient,i,'Penahanan serah terima dicabut oleh admin.')
+      audit(u,'handover_released','report',i.id,reason,'success')
+      return
+    }
+    if(action==='reject-all-claims'){
+      allow(u.role==='admin' && i.arbitration)
+      const reason=field(b.reason,'alasan penolakan seluruh klaim',500)
+      const pending=i.claims.filter(cl=>cl.state==='Menunggu')
+      check(pending.length>0,'Tidak ada klaim menunggu untuk ditolak.')
+      for(const cl of pending){
+        cl.version++;cl.state='Ditolak';cl.reason=reason;cl.decidedBy=u.id
+        cl.mediationNotes=cl.mediationNotes || []
+        cl.mediationNotes.push({by:'Admin',adminName:u.name,text:'Ditolak — '+reason,time:timestamp()})
+        notify(cl.actor,i,'Klaim ditolak. Lihat alasan pada detail.')
+      }
+      record(i,'Admin menolak seluruh klaim yang menunggu')
+      audit(u,'mediation_reject_all','report',i.id,reason,'success',{count:pending.length})
+      revokeGrantsForReport(i.id,'Seluruh klaim ditolak')
+      return
     }
     if(action==='still-lost' || action==='found-elsewhere'){
       allow(i.author===u.id);check(i.type==='hilang' && !i.returned,'Laporan kehilangan sudah selesai.')
@@ -168,23 +268,19 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     }
     if(action==='archive'){
       allow(u.role==='admin')
-      check(!i.complaints.length && !hasTransaction(items,i) && !i.claims.length && !i.target && (i.type==='hilang' || i.returned),'Laporan dengan titipan, barang aktif, atau riwayat klaim harus dipertahankan.')
-      field(b.reason,'alasan moderasi'); record(i,'Laporan diarsipkan oleh admin');i.archiveReason=b.reason.trim();i.archived=true;return
+      check(!i.complaints.length && !hasTransaction(items,i) && !i.claims.length && !i.target && !i.handoverHeld && (i.type==='hilang' || i.returned),'Laporan dengan titipan, barang aktif, atau riwayat klaim harus dipertahankan.')
+      const reason=field(b.reason,'alasan moderasi')
+      record(i,'Laporan diarsipkan oleh admin');i.archiveReason=reason;i.archived=true
+      notify(i.author,i,'Laporan Anda diarsipkan oleh admin.')
+      audit(u,'report_archived','report',i.id,reason,'success')
+      return
     }
     if(action==='read-chat'){
       const c=i.claims.find(c=>c.id===b.claim)
       check(c,'Klaim tidak ditemukan.',404)
-      const mine=u.id===c.actor, holds=u.id===i.custodian, mediator=u.role==='admin' && i.arbitration
-      allow(mine || holds || mediator)
+      allow(canReadClaimChat(u,i,c,state.chatAccessGrants))
       c.lastRead=c.lastRead || {}
       c.lastRead[u.id]=c.messages.length
-      for (const recipientId of new Set([c.actor, i.custodian, ...(i.arbitration ? activeAdminIds() : [])])) {
-        if (recipientId === u.id) continue
-        const acc = accounts.get(recipientId)
-        if (acc?.whatsapp) {
-          outbox.enqueue({ recipientId, whatsapp: acc.whatsapp, eventType: 'chat_message', params: [`klaim ${i.name}`], internalPath: `/klaim/${i.id}/chat?klaim=${c.id}` })
-        }
-      }
       return
     }
     check(!i.returned && i.type==='temuan','Transaksi barang sudah ditutup atau jenis laporan tidak sesuai.')
@@ -206,7 +302,9 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     }
     check(!i.target,'Tunggu konfirmasi penerimaan titipan.')
     if(action==='claim'){
-      allow(personal(u) && i.author!==u.id && i.custodian!==u.id)
+      allow(personal(u) && !u.restricted && i.author!==u.id && i.custodian!==u.id)
+      check(!i.claimsRestricted,'Penerimaan klaim baru sedang dibatasi oleh admin.')
+      check(!i.handoverHeld,'Transaksi barang sedang ditahan oleh admin.')
       check(!i.claims.some(c=>c.actor===u.id || c.pickup),'Klaim sudah diajukan atau serah terima sedang berlangsung.')
       const evidence=field(b.evidence,'bukti kepemilikan')
       const attachment=image(b.attachment)
@@ -220,22 +318,49 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     check(c,'Klaim tidak ditemukan.',404)
     const mine=u.id===c.actor, holds=u.id===i.custodian, mediator=u.role==='admin' && i.arbitration
     if(action==='message'){
-      allow(canReadClaimChat(u,i,c))
+      // Admin dilarang menulis langsung ke chat asli pengguna; gunakan ruang mediasi resmi (mediation-note)
+      if (u.role === 'admin') {
+        audit(u, 'chat_write_denied', 'claim', c.id, 'Admin mencoba mengirim pesan di chat privat klaim', 'denied', { reportId: i.id })
+      }
+      allow(canWriteClaimChat(u,i,c))
       const requestId = b.requestId === undefined ? undefined : field(b.requestId,'ID pengiriman',80)
       if (requestId && c.messages.some(message => message.sender === u.id && message.requestId === requestId)) return
       const attachment = b.image === undefined ? undefined : chatImage(b.image)
       const text = attachment && (b.text === undefined || (typeof b.text === 'string' && !b.text.trim())) ? '' : field(b.text,'pesan')
       c.version++
-      c.messages.push({id:randomUUID(),actor:u.id,sender:u.id,requestId,by:mine?'Pengaju':holds?'Penyimpan':'Admin',text,time:timestamp(),image:attachment})
+      c.messages.push({id:randomUUID(),actor:u.id,sender:u.id,requestId,by:mine?'Pengaju':'Penyimpan',text,time:timestamp(),image:attachment})
       c.lastRead=c.lastRead || {}
       c.lastRead[u.id]=c.messages.length
-      for (const recipientId of new Set([c.actor, i.custodian, ...(i.arbitration ? activeAdminIds() : [])])) {
+      for (const recipientId of new Set([c.actor, i.custodian])) {
         if (recipientId === u.id) continue
         const acc = accounts.get(recipientId)
         if (acc?.whatsapp) {
           outbox.enqueue({ recipientId, whatsapp: acc.whatsapp, eventType: 'chat_message', params: [`klaim ${i.name}`], internalPath: `/klaim/${i.id}/chat?klaim=${c.id}` })
         }
       }
+      return
+    }
+    if(action==='mediation-note'){
+      allow(u.role==='admin' && (i.arbitration || i.complaints.some(x=>!x.result)))
+      const text=field(b.text,'catatan mediasi',1000)
+      c.mediationNotes=c.mediationNotes || []
+      c.mediationNotes.push({id:randomUUID(),by:'Admin',adminName:u.name,text,time:timestamp()})
+      for(const recipient of new Set([c.actor, i.custodian])) notify(recipient,i,'Admin mengirim permintaan keterangan pada ruang mediasi.')
+      audit(u,'mediation_note','claim',c.id,text,'success',{reportId:i.id})
+      return
+    }
+    if(action==='revoke-approval'){
+      allow(u.role==='admin')
+      check(c.state==='Disetujui','Hanya klaim yang disetujui dapat dibatalkan persetujuannya.')
+      check(!i.returned,'Barang sudah diserahkan, tidak dapat dibatalkan persetujuannya.')
+      const reason=field(b.reason,'alasan pembatalan persetujuan',500)
+      c.version++;c.state='Menunggu';c.waitSince=Date.now();c.reminder=0;c.waitUntil=0;c.pickup=null;c.decidedBy=u.id
+      i.arbitration=true
+      c.mediationNotes=c.mediationNotes || []
+      c.mediationNotes.push({id:randomUUID(),by:'Admin',adminName:u.name,text:'Persetujuan dibatalkan — '+reason,time:timestamp()})
+      record(i,'Admin membatalkan persetujuan klaim sebelum serah terima')
+      for(const recipient of new Set([c.actor, i.custodian])) notify(recipient,i,'Persetujuan klaim dibatalkan oleh admin untuk peninjauan ulang.')
+      audit(u,'approval_revoked','claim',c.id,reason,'success',{reportId:i.id})
       return
     }
     if(action==='appeal'){
@@ -250,13 +375,21 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       check(b.version===c.version,'Berkas klaim berubah. Baca bukti dan pesan terbaru dahulu.')
       if(action==='approve')check(!i.claims.some(other=>other!==c && other.state!=='Ditolak'),'Tinjau dan beri alasan pada setiap klaim pesaing sebelum menyetujui satu pemilik.')
       const reason=field(b.reason,'alasan keputusan')
-      c.version++;c.waitUntil=action==='approve' && i.claims.some(other=>other!==c && other.state==='Ditolak') ? Date.now()+APPEAL_WINDOW_MS : 0
-      c.state=action==='approve'?'Disetujui':'Ditolak';c.reason=reason
-      c.messages.push({actor:u.id,by:mediator?'Admin':'Penyimpan',text:c.state+' — '+reason,time:timestamp()})
-      c.lastRead={...(c.lastRead || {}),[u.id]:c.messages.length}
+      const appealWindowMs = currentSettings().appealWindowMinutes * 60_000
+      c.version++;c.waitUntil=action==='approve' && i.claims.some(other=>other!==c && other.state==='Ditolak') ? Date.now()+appealWindowMs : 0
+      c.state=action==='approve'?'Disetujui':'Ditolak';c.reason=reason;c.decidedBy=u.id
+      if (mediator) {
+        c.mediationNotes = c.mediationNotes || []
+        c.mediationNotes.push({ id: randomUUID(), by: 'Admin', adminName: u.name, text: c.state + ' — ' + reason, time: timestamp() })
+        audit(u, action === 'approve' ? 'mediation_approve' : 'mediation_reject', 'claim', c.id, reason, 'success', { reportId: i.id })
+      } else {
+        c.messages.push({actor:u.id,by:'Penyimpan',text:c.state+' — '+reason,time:timestamp()})
+        c.lastRead={...(c.lastRead || {}),[u.id]:c.messages.length}
+      }
       record(i,'Keputusan klaim dicatat');notify(c.actor,i,'Klaim '+c.state.toLowerCase()+'. Lihat alasan pada detail.');return
     }
     check(c.state==='Disetujui','Hanya klaim yang disetujui dapat masuk ke serah terima.')
+    check(!i.handoverHeld,'Proses serah terima sedang ditahan oleh admin.')
     if(action==='accept'){
       allow(mine);check(!c.waitUntil || Date.now()>=c.waitUntil,'Masa pengajuan keberatan belum selesai.');check(!c.pickup,'Penerimaan sudah dicatat.')
       c.pickup={code:digits(),attempts:0};record(i,'Pemilik mengonfirmasi pemeriksaan dan penerimaan fisik');notify(i.custodian,i,'Pemilik telah menerima barang.');return
@@ -274,6 +407,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       lost.returned=true;lost.inactive=false;record(lost,'Barang diterima pelapor melalui serah terima temuan terkait')
     }
     for(const recipient of new Set([c.actor,i.author,i.custodian]))notify(recipient,i,'Serah terima selesai.')
+    revokeGrantsForReport(i.id, 'Serah terima barang selesai')
   }
 
   function reportForPhoto(id) {
@@ -302,7 +436,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   }
 
   function sendDirectMessage(u, peerId, b = {}) {
-    allow(isAccountActive(u))
+    allow(personal(u) && isAccountActive(u) && !u.restricted)
     const peer = accounts.get(peerId)
     check(peer && isAccountActive(peer) && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
     const itemId = Number(b.itemId)
@@ -327,7 +461,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
   }
 
   function readDirectChat(u, peerId, b = {}) {
-    allow(isAccountActive(u))
+    allow(personal(u) && isAccountActive(u))
     const peer = accounts.get(peerId)
     check(peer && isAccountActive(peer) && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
     const itemId = Number(b.itemId)
@@ -338,8 +472,247 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     }
   }
 
+  const requireAdmin = u => allow(u?.role === 'admin' && isAccountActive(u))
+
+  function adminAccountAction(u, id, b = {}) {
+    requireAdmin(u)
+    const target = accounts.get(id)
+    check(target && target.role !== 'admin', 'Akun tidak ditemukan.', 404)
+    const action = field(b.action, 'tindakan akun', 20).toLowerCase()
+    check(['warn', 'restrict', 'unrestrict', 'suspend', 'reactivate'].includes(action), 'Tindakan akun tidak valid.', 400)
+    const reason = field(b.reason, 'alasan tindakan', 500)
+    const now = Date.now()
+    const activeCustody = items.filter(it => !it.archived && !it.cancelled && !it.returned && it.custodian === target.id)
+
+    if (action === 'warn') {
+      target.warningCount = (target.warningCount || 0) + 1
+    } else if (action === 'restrict') {
+      target.restricted = true
+      target.restrictionReason = reason
+    } else if (action === 'unrestrict') {
+      target.restricted = false
+      target.restrictionReason = ''
+    } else if (action === 'suspend') {
+      target.status = ACCOUNT_STATUS.SUSPENDED
+      target.active = false
+      target.reviewReason = reason
+      for (const [token, entry] of state.sessions.entries()) {
+        const accId = typeof entry === 'string' ? entry : entry.accountId
+        if (accId === target.id) state.sessions.delete(token)
+      }
+      // Jangan hilangkan barang fisik / transaksi aktif: tandai laporan agar admin memantau tindak lanjut
+      for (const it of activeCustody) {
+        it.physicalCheckRequired = true
+        it.physicalCheckNote = `Akun penyimpan (${target.name}) dinonaktifkan; pastikan tanggung jawab barang tetap ditangani.`
+        record(it, 'Akun penyimpan ditangguhkan; barang tetap dipertahankan untuk penanganan lanjutan')
+      }
+    } else if (action === 'reactivate') {
+      target.status = ACCOUNT_STATUS.ACTIVE
+      target.active = true
+      target.restricted = false
+      target.restrictionReason = ''
+      target.reviewReason = reason
+    }
+
+    state.accountWarnings.unshift({
+      id: randomUUID(),
+      accountId: target.id,
+      adminId: u.id,
+      actionType: action,
+      reason,
+      createdAt: now,
+    })
+    notices.unshift({
+      id: target.id, item: null, eventType: 'account_security', internalPath: '/profil',
+      text: `Tindakan admin (${action}): ${reason}`, time: timestamp(), read: false,
+    })
+    if (target.whatsapp) {
+      outbox.enqueue({ recipientId: target.id, whatsapp: target.whatsapp, eventType: 'account_security', params: [`Tindakan akun (${action})`], internalPath: '/profil' })
+    }
+    audit(u, `account_${action}`, 'account', target.id, reason, 'success', { activeCustodyCount: activeCustody.length })
+    return { id: target.id, status: target.status, restricted: Boolean(target.restricted), activeCustodyCount: activeCustody.length }
+  }
+
+  function assignStaffService(u, staffId, b = {}) {
+    requireAdmin(u)
+    const target = accounts.get(staffId)
+    check(target && target.role === 'staff', 'Akun petugas tidak ditemukan.', 404)
+    const serviceUnitId = b.serviceUnitId ? field(b.serviceUnitId, 'unit layanan', 60) : null
+    const reason = field(b.reason, 'alasan penugasan', 500)
+    if (serviceUnitId) {
+      const svc = state.facultyServices.find(s => s.id === serviceUnitId && s.active)
+      check(svc, 'Unit layanan fakultas tidak ditemukan atau tidak aktif.', 404)
+    }
+    target.serviceUnitId = serviceUnitId
+    audit(u, 'staff_service_assigned', 'account', target.id, reason, 'success', { serviceUnitId })
+    return { id: target.id, serviceUnitId }
+  }
+
+  function createFacultyService(u, b = {}) {
+    requireAdmin(u)
+    const name = field(b.name, 'nama layanan', 120)
+    const storageLocation = field(b.storageLocation, 'lokasi penyimpanan', 160)
+    const description = b.description ? field(b.description, 'deskripsi layanan', 400) : ''
+    const reason = field(b.reason || 'Penambahan layanan fakultas baru', 'alasan', 500)
+    const id = (b.id ? field(b.id, 'ID layanan', 40) : name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || randomUUID()
+    check(!state.facultyServices.some(s => s.id === id), 'Layanan dengan ID tersebut sudah ada.', 409)
+    let primaryStaffId = b.primaryStaffId || null
+    if (primaryStaffId) {
+      const st = accounts.get(primaryStaffId)
+      check(st && st.role === 'staff' && isAccountActive(st), 'Petugas penanggung jawab harus akun petugas aktif.', 400)
+      st.serviceUnitId = id
+    }
+    const svc = { id, name, storageLocation, description, active: true, primaryStaffId }
+    state.facultyServices.push(svc)
+    audit(u, 'faculty_service_created', 'service', id, reason, 'success', { name, storageLocation })
+    return svc
+  }
+
+  function updateFacultyService(u, id, b = {}) {
+    requireAdmin(u)
+    const svc = state.facultyServices.find(s => s.id === id)
+    check(svc, 'Layanan fakultas tidak ditemukan.', 404)
+    const name = field(b.name, 'nama layanan', 120)
+    const storageLocation = field(b.storageLocation, 'lokasi penyimpanan', 160)
+    const description = b.description ? field(b.description, 'deskripsi layanan', 400) : ''
+    const reason = field(b.reason, 'alasan perubahan layanan', 500)
+    let primaryStaffId = b.primaryStaffId || null
+    if (primaryStaffId) {
+      const st = accounts.get(primaryStaffId)
+      check(st && st.role === 'staff' && isAccountActive(st), 'Petugas penanggung jawab harus akun petugas aktif.', 400)
+      st.serviceUnitId = id
+    }
+    Object.assign(svc, { name, storageLocation, description, primaryStaffId })
+    audit(u, 'faculty_service_updated', 'service', id, reason, 'success', { name, storageLocation, primaryStaffId })
+    return svc
+  }
+
+  function toggleFacultyService(u, id, b = {}) {
+    requireAdmin(u)
+    const svc = state.facultyServices.find(s => s.id === id)
+    check(svc, 'Layanan fakultas tidak ditemukan.', 404)
+    const active = Boolean(b.active)
+    const reason = field(b.reason, 'alasan perubahan status layanan', 500)
+    if (!active) {
+      const heldItems = items.filter(it => !it.archived && !it.cancelled && !it.returned && (it.serviceUnitId === id || it.custodian === svc.primaryStaffId || it.custodian === id || it.target === svc.primaryStaffId || it.target === id))
+      if (heldItems.length > 0) {
+        const transferId = field(b.transferToServiceId, 'layanan tujuan pemindahan barang', 60)
+        const targetSvc = state.facultyServices.find(s => s.id === transferId && s.id !== id && s.active)
+        check(targetSvc, 'Pilih layanan fakultas aktif lain untuk memindahkan barang titipan.', 400)
+        for (const it of heldItems) {
+          it.serviceUnitId = targetSvc.id
+          if (targetSvc.primaryStaffId) it.custodian = targetSvc.primaryStaffId
+          it.storage = targetSvc.storageLocation
+          record(it, `Tanggung jawab barang dipindahkan dari ${svc.name} ke ${targetSvc.name}`)
+        }
+        audit(u, 'faculty_service_custody_transferred', 'service', id, reason, 'success', { transferTo: targetSvc.id, itemCount: heldItems.length })
+      }
+    }
+    svc.active = active
+    audit(u, active ? 'faculty_service_activated' : 'faculty_service_deactivated', 'service', id, reason, 'success')
+    return svc
+  }
+
+  function deleteFacultyService(u, id, b = {}) {
+    requireAdmin(u)
+    const idx = state.facultyServices.findIndex(s => s.id === id)
+    check(idx >= 0, 'Layanan fakultas tidak ditemukan.', 404)
+    const svc = state.facultyServices[idx]
+    const hasLinkedItems = items.some(it => it.serviceUnitId === id || it.custodian === svc.primaryStaffId || it.custodian === id || it.target === svc.primaryStaffId || it.target === id)
+    check(!hasLinkedItems, 'Layanan yang masih memiliki barang titipan atau riwayat transaksi tidak boleh dihapus permanen. Nonaktifkan dan pindahkan barang terlebih dahulu.', 409)
+    const reason = field(b.reason || 'Penghapusan layanan tanpa transaksi', 'alasan penghapusan', 500)
+    state.facultyServices.splice(idx, 1)
+    audit(u, 'faculty_service_deleted', 'service', id, reason, 'success')
+    return { deleted: id }
+  }
+
+  function grantChatAccess(u, b = {}) {
+    requireAdmin(u)
+    const reportId = Number(b.reportId)
+    const claimId = field(b.claimId, 'ID klaim', 80)
+    const caseType = field(b.caseType, 'jenis kasus', 30)
+    check(['arbitration', 'appeal', 'complaint', 'sla_escalation'].includes(caseType), 'Jenis kasus akses chat tidak valid.', 400)
+    const reason = field(b.reason, 'alasan akses percakapan', 500)
+    const item = items.find(entry => entry.id === reportId && !entry.archived && !entry.cancelled)
+    const claim = item?.claims.find(entry => entry.id === claimId)
+    check(item && claim, 'Laporan atau klaim terkait kasus tidak ditemukan.', 404)
+
+    const validCase =
+      (caseType === 'arbitration' && item.arbitration) ||
+      (caseType === 'appeal' && Boolean(claim.appeal)) ||
+      (caseType === 'complaint' && item.complaints.some(c => !c.result && c.status !== 'RESOLVED')) ||
+      (caseType === 'sla_escalation' && (claim.reminder || 0) >= 72)
+    if (!validCase) {
+      audit(u, 'chat_access_denied', 'claim', claimId, reason, 'denied', { reportId, caseType })
+      check(false, 'Tidak terdapat kasus aktif yang sah untuk membuka akses baca percakapan ini.', 403)
+    }
+
+    const now = Date.now()
+    const expiresAt = now + currentSettings().chatAccessTtlMinutes * 60_000
+    const grant = {
+      id: randomUUID(),
+      adminId: u.id,
+      reportId: item.id,
+      claimId: claim.id,
+      caseType,
+      reason,
+      grantedAt: now,
+      expiresAt,
+      revokedAt: null,
+      revokedReason: null,
+    }
+    state.chatAccessGrants.unshift(grant)
+    for (const recipient of new Set([claim.actor, item.custodian])) {
+      notify(recipient, item, `Admin membuka akses baca sementara percakapan klaim untuk pemeriksaan kasus (${caseType}).`)
+    }
+    audit(u, 'chat_access_granted', 'claim', claim.id, reason, 'success', { reportId: item.id, caseType, expiresAt })
+    return grant
+  }
+
+  function revokeChatAccess(u, grantId, b = {}) {
+    requireAdmin(u)
+    const grant = state.chatAccessGrants.find(g => g.id === grantId)
+    check(grant && !grant.revokedAt, 'Izin akses chat tidak ditemukan atau sudah dicabut.', 404)
+    const reason = field(b.reason || 'Pemeriksaan selesai', 'alasan pencabutan akses', 500)
+    grant.revokedAt = Date.now()
+    grant.revokedReason = reason
+    audit(u, 'chat_access_revoked', 'claim', grant.claimId, reason, 'success', { grantId: grant.id, reportId: grant.reportId })
+    return { id: grant.id, revokedAt: grant.revokedAt }
+  }
+
+  function updateSystemSettings(u, b = {}) {
+    requireAdmin(u)
+    const reason = field(b.reason, 'alasan perubahan pengaturan', 500)
+    const clean = validateSettingUpdates(b.settings || {})
+    check(Object.keys(clean).length > 0, 'Tidak ada pengaturan valid yang diubah.', 400)
+    Object.assign(state.systemSettings, clean)
+    audit(u, 'system_settings_updated', 'settings', 'global', reason, 'success', { changedKeys: Object.keys(clean) })
+    return { settings: currentSettings() }
+  }
+
+  const accountSvc = createAccountsService(state, outbox)
+
   return {
-    ...createAccountsService(state, outbox),
+    ...accountSvc,
+    reviewRegistration(u, id, b) {
+      const res = accountSvc.reviewRegistration(u, id, b)
+      audit(u, `registration_${b.decision}`, 'account', id, b.reason, 'success', { status: res.status, role: res.role })
+      return res
+    },
+    resolveIdentityDispute(u, id, b) {
+      const res = accountSvc.resolveIdentityDispute(u, id, b)
+      audit(u, 'identity_dispute_resolved', 'identity_dispute', id, b.resolution, 'success', { suspendAccount: Boolean(b.suspendAccount) })
+      return res
+    },
+    adminAccountAction,
+    assignStaffService,
+    createFacultyService,
+    updateFacultyService,
+    toggleFacultyService,
+    deleteFacultyService,
+    grantChatAccess,
+    revokeChatAccess,
+    updateSystemSettings,
     create,
     act,
     devOutboxList: () => ({ provider: outbox.provider.name, entries: outbox.list() }),
@@ -372,7 +745,11 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     messageImage(u, id, claimId, messageId) {
       const item = items.find(entry => entry.id === Number(id) && !entry.archived && !entry.cancelled)
       const claim = item?.claims.find(entry => entry.id === claimId)
-      check(claim && canReadClaimChat(u, item, claim), 'Gambar tidak tersedia untuk akun ini.', 404)
+      const allowed = Boolean(claim && canReadClaimChat(u, item, claim, state.chatAccessGrants))
+      if (!allowed && u?.role === 'admin') {
+        audit(u, 'chat_access_denied', 'claim', claimId, 'Admin mencoba mengakses lampiran chat tanpa izin kasus aktif', 'denied', { reportId: id })
+      }
+      check(allowed, 'Gambar tidak tersedia untuk akun ini.', u?.role === 'admin' ? 403 : 404)
       const attachment = claim.messages.find(message => message.id === messageId)?.image
       check(attachment, 'Gambar tidak tersedia untuk akun ini.', 404)
       return attachment

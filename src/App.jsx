@@ -18,6 +18,17 @@ export default function App() {
   const location=useLocation()
   const p = useBackend()
   const role = p.role
+  const isDedicatedAdmin = p.ready && role === 'admin' && location.pathname.startsWith('/admin')
+
+  if (isDedicatedAdmin) {
+    return (
+      <Routes>
+        <Route path="/admin/*" element={<Admin {...p} />} />
+        <Route path="/admin" element={<Admin {...p} />} />
+      </Routes>
+    )
+  }
+
   return (
     <>
       <Navbar {...p} />
