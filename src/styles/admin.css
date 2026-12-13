@@ -1149,3 +1149,86 @@
     display: none;
   }
 }
+
+/* ============================================================================
+   TAB NAVIGATION (Notifikasi Admin & Mediasi / Keberatan)
+   ============================================================================ */
+.adm-icon-btn.is-active {
+  background: var(--adm-brand-soft);
+  border-color: var(--adm-brand);
+  color: var(--adm-brand-ink);
+}
+
+.adm-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--adm-surface-alt);
+  border: 1px solid var(--adm-border);
+}
+
+.adm-tabs.is-bar {
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  padding: 8px 20px;
+  gap: 8px;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: thin;
+  background: var(--adm-surface-alt);
+}
+
+.adm-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--adm-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.adm-tab:hover {
+  color: var(--adm-text);
+  background: var(--adm-surface);
+  border-color: var(--adm-border);
+}
+
+.adm-tab.is-active {
+  color: #ffffff;
+  background: var(--adm-brand);
+  border-color: var(--adm-brand);
+  box-shadow: 0 2px 8px rgba(22, 66, 50, 0.24);
+}
+
+.adm-tab svg {
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .adm-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 6px 8px;
+  }
+  .adm-tabs.is-bar {
+    padding: 8px 12px;
+  }
+  .adm-tab {
+    padding: 7px 11px;
+    font-size: 12.5px;
+  }
+}

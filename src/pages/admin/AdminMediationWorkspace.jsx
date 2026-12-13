@@ -354,7 +354,7 @@ export default function AdminMediationWorkspace({
           </div>
 
           {/* 5 STRUCTURED TABS */}
-          <div className="adm-tabs" role="tablist" style={{ padding: '0 20px', borderBottom: '1px solid var(--adm-border)' }}>
+          <div className="adm-tabs is-bar" role="tablist">
             {[
               { id: 'overview', label: '1. Ringkasan', icon: FileText },
               { id: 'evidence', label: `2. Bukti & Klaim (${selected.claims.length})`, icon: Scale },
@@ -372,7 +372,7 @@ export default function AdminMediationWorkspace({
                   className={`adm-tab${activeTab === t.id ? ' is-active' : ''}`}
                   onClick={() => setActiveTab(t.id)}
                 >
-                  <Icon size={14} style={{ marginRight: 6, verticalAlign: '-2px' }} />
+                  <Icon size={14} />
                   {t.label}
                 </button>
               )
@@ -561,7 +561,7 @@ export default function AdminMediationWorkspace({
                             textAlign: 'left',
                             padding: '10px 12px',
                             borderRadius: 8,
-                            border: `1px solid ${active ? 'var(--adm-accent)' : 'var(--adm-border)'}`,
+                            border: `1px solid ${active ? 'var(--adm-brand)' : 'var(--adm-border)'}`,
                             background: active ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
                             cursor: 'pointer',
                             color: 'inherit',
@@ -698,7 +698,7 @@ export default function AdminMediationWorkspace({
                         margin: 0,
                         padding: '14px 16px',
                         borderRadius: 10,
-                        border: `1.5px solid ${outcome === opt.id ? 'var(--adm-accent)' : 'var(--adm-border)'}`,
+                        border: `1.5px solid ${outcome === opt.id ? 'var(--adm-brand)' : 'var(--adm-border)'}`,
                         background: outcome === opt.id ? 'rgba(16, 185, 129, 0.08)' : 'var(--adm-surface)',
                         cursor: 'pointer',
                       }}
@@ -735,7 +735,7 @@ export default function AdminMediationWorkspace({
                           style={{
                             padding: 14,
                             borderRadius: 10,
-                            border: `1.5px solid ${isPicked ? 'var(--adm-accent)' : 'var(--adm-border)'}`,
+                            border: `1.5px solid ${isPicked ? 'var(--adm-brand)' : 'var(--adm-border)'}`,
                             background: isPicked ? 'rgba(16, 185, 129, 0.06)' : 'transparent',
                           }}
                         >
@@ -802,7 +802,7 @@ export default function AdminMediationWorkspace({
                     </button>
                   </div>
                 ) : (
-                  <div className="adm-panel" style={{ borderColor: 'var(--adm-accent)' }}>
+                  <div className="adm-panel" style={{ borderColor: 'var(--adm-brand)' }}>
                     <div className="adm-panel-head"><h2>Konfirmasi Publikasi Keputusan Mediasi</h2></div>
                     <div className="adm-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       <p style={{ margin: 0, fontSize: 13.5 }}>
