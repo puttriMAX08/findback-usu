@@ -1,6 +1,6 @@
 import { useBackend } from './hooks/useBackend'
 import { Routes, Route, useLocation } from 'react-router-dom'
-import { Navbar } from './components/Layout'
+import { Navbar, MobileBottomNav } from './components/Layout'
 
 import { Breadcrumb, Footer } from './components/PageFrame'
 import Home from './pages/Home'
@@ -18,6 +18,18 @@ export default function App() {
   const location=useLocation()
   const p = useBackend()
   const role = p.role
+  const isDedicatedAdmin = p.ready && role === 'admin' && (location.pathname.startsWith('/admin') || location.pathname === '/notifikasi')
+
+  if (isDedicatedAdmin) {
+    return (
+      <Routes>
+        <Route path="/notifikasi" element={<Admin initialSection="notifications" {...p} />} />
+        <Route path="/admin/*" element={<Admin {...p} />} />
+        <Route path="/admin" element={<Admin {...p} />} />
+      </Routes>
+    )
+  }
+
   return (
     <>
       <Navbar {...p} />
@@ -43,6 +55,7 @@ export default function App() {
         </Routes> : <p>Menghubungkan ke layanan FindBack…</p>}
       </main>
       <Footer/>
+      <MobileBottomNav {...p} />
     </>
   )
 }

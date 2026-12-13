@@ -56,6 +56,12 @@ export function useBackend() {
   const resetPassword = body => mutate(() => request('/sessions/password/reset', { method: 'POST', body }))
   const reportIdentityDispute = body => mutate(() => request('/sessions/identity-dispute', { method: 'POST', body }))
   const completeProfile = body => mutate(() => request('/profile/complete', { method: 'POST', body }))
+  const resubmitRegistration = body => mutate(() => request('/profile/resubmit', { method: 'POST', body }))
+  const updateSafeProfile = body => mutate(() => request('/profile/update', { method: 'POST', body }))
+  const changePassword = body => mutate(() => request('/profile/change-password', { method: 'POST', body }))
+  const submitDataChangeRequest = body => mutate(() => request('/profile/change-requests', { method: 'POST', body }))
+  const reviewDataChangeRequest = (id, body) => mutate(() => request('/admin/change-requests/' + id + '/review', { method: 'POST', body }))
+  const reviewRecoveryRequest = (id, body) => mutate(() => request('/admin/recovery-requests/' + id + '/review', { method: 'POST', body }))
   const requestWhatsappChange = body => mutate(() => request('/profile/whatsapp/request', { method: 'POST', body }))
   const verifyWhatsappChange = body => mutate(async () => {
     const res = await request('/profile/whatsapp/verify', { method: 'POST', body })
@@ -63,7 +69,10 @@ export function useBackend() {
     return res
   })
   const updateNotificationPreferences = preferences => mutate(() => request('/profile/notification-preferences', { method: 'POST', body: { preferences } }))
-  const markNotificationsRead = () => mutate(() => request('/notifications/read', { method: 'POST' }))
+  const markNotificationsRead = notificationId => mutate(() => request('/notifications/read', {
+    method: 'POST',
+    body: (typeof notificationId === 'number' || typeof notificationId === 'string') ? { notificationId } : {},
+  }))
   const logout = () => mutate(async () => {
     await request('/session', { method: 'DELETE' })
     setSession(null)
@@ -76,17 +85,23 @@ export function useBackend() {
   return {
     ...data,
     items: data?.items || [],
+    matches: data?.matches || [],
+    dismissedMatches: data?.dismissedMatches || [],
     registrations: data?.registrations || [],
     identityDisputes: data?.identityDisputes || [],
     directChats: data?.directChats || [],
     chatUnread: data?.chatUnread || 0,
     unreadNotices: data?.unreadNotices || 0,
     notificationPrefs: data?.notificationPrefs || [],
+    myDataChangeRequests: data?.myDataChangeRequests || [],
+    adminData: data?.adminData || null,
     role: data?.user?.role,
     ready: Boolean(data),
     error, setError, login, verifyOtp, resendOtp,
     forgotPassword, resetPassword, reportIdentityDispute,
-    completeProfile, requestWhatsappChange, verifyWhatsappChange,
+    completeProfile, resubmitRegistration, updateSafeProfile, changePassword,
+    submitDataChangeRequest, reviewDataChangeRequest, reviewRecoveryRequest,
+    requestWhatsappChange, verifyWhatsappChange,
     updateNotificationPreferences, markNotificationsRead,
     logout, logoutAll,
     create: body => mutate(() => request('/items', { method: 'POST', body })),
@@ -100,8 +115,19 @@ export function useBackend() {
     },
     act: (id, action, body = {}) => mutate(() => request('/items/' + id + '/' + action, { method: 'POST', body })),
     reviewRegistration: (id, body) => mutate(() => request('/admin/registrations/' + id + '/review', { method: 'POST', body })),
+    adminAccountAction: (id, body) => mutate(() => request('/admin/accounts/' + id + '/action', { method: 'POST', body })),
+    assignStaffService: (id, body) => mutate(() => request('/admin/staff/' + id + '/assign-service', { method: 'POST', body })),
+    createFacultyService: body => mutate(() => request('/admin/services', { method: 'POST', body })),
+    updateFacultyService: (id, body) => mutate(() => request('/admin/services/' + id + '/update', { method: 'POST', body })),
+    toggleFacultyService: (id, body) => mutate(() => request('/admin/services/' + id + '/toggle', { method: 'POST', body })),
+    deleteFacultyService: (id, body = {}) => mutate(() => request('/admin/services/' + id, { method: 'DELETE', body })),
+    grantChatAccess: body => mutate(() => request('/admin/cases/chat-access', { method: 'POST', body })),
+    revokeChatAccess: (id, body = {}) => mutate(() => request('/admin/cases/chat-access/' + id + '/revoke', { method: 'POST', body })),
+    updateSystemSettings: body => mutate(() => request('/admin/settings', { method: 'POST', body })),
     resolveIdentityDispute: (id, body) => mutate(() => request('/admin/identity-disputes/' + id + '/resolve', { method: 'POST', body })),
     sendDirectMessage: (peerId, body) => mutate(() => request('/chats/' + peerId + '/messages', { method: 'POST', body })),
     readDirectChat: (peerId, itemId) => request('/chats/' + peerId + '/read', { method: 'POST', body: { itemId } }).then(() => refresh()).catch(() => {}),
+    dismissMatch: (lostId, foundId) => mutate(() => request('/matches/dismiss', { method: 'POST', body: { lostId, foundId } })),
+    restoreMatch: (lostId, foundId) => mutate(() => request('/matches/restore', { method: 'POST', body: { lostId, foundId } })),
   }
 }
