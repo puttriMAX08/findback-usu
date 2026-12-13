@@ -6,7 +6,7 @@ import { chatImage } from '../schema/chatImage.js'
 import { allow, check, field } from '../utils/validation.js'
 import { digits } from '../utils/transaction.js'
 import { selfUser } from './accounts.js'
-import { services, personal, inArchive, hasTransaction, matching, canReadClaimChat, canWriteClaimChat } from './lifecycle.js'
+import { services, personal, inArchive, hasTransaction, matching, canReadClaimChat, canWriteClaimChat, isItemCustodian, reportContactId, codeExpired } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
 import { requirePhotoAdmin, checkPhotoRevision, photoBytes, photoDataUrl, validPhotoAreas, moderatePhoto, photoModeratedNotice } from './reportPhotos.js'
 import { MODERATION_CATEGORIES, COMPLAINT_CATEGORIES, resolveSettings, validateSettingUpdates, sanitizeAuditMetadata } from '../config/settings.js'
@@ -24,9 +24,12 @@ import {
   OTP_RESEND_COOLDOWN_MS,
   OTP_TTL_MS,
   SESSION_TTL_MS,
+  RECOVERY_TOKEN_TTL_MS,
+  STUDY_PROGRAMS,
   accountStatus,
   deliverWhatsAppOtp,
   hashPassword,
+  hashRecoveryToken,
   hmacOtp,
   isAccountActive,
   maskWhatsApp,
@@ -41,14 +44,20 @@ import {
 import { WA_TEMPLATES, isKtmReport } from '../config/waTemplates.js'
 import { createPgWaOutbox } from './waOutbox.js'
 
-const APPEAL_WINDOW_MS = 2 * 60_000
 const DAY = 86_400_000
 const limitedFields = ['loc', 'desc']
+const profileChangeColumns = { name: 'name', identityNumber: 'identity_number', studyProgram: 'study_program', whatsapp: 'whatsapp', email: 'email' }
 
 const sha256 = value => createHash('sha256').update(value).digest()
 const formatWib = date => new Date(date).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' WIB'
 const encodeCode = code => Buffer.from(code, 'utf8')
 const decodeCode = buf => (buf ? Buffer.from(buf).toString('utf8') : null)
+const codeDeadline = hours => new Date(Date.now() + hours * 3_600_000)
+const freshCode = previous => {
+  let code = digits()
+  while (code === previous) code = digits()
+  return code
+}
 
 function createPool(connectionString) {
   readServerConfig()
@@ -67,9 +76,6 @@ function createPool(connectionString) {
 export function createPgStore({ pool: providedPool, connectionString, whatsappProvider } = {}) {
   const pool = providedPool || createPool(connectionString)
   const outbox = createPgWaOutbox(pool, whatsappProvider)
-  const dismissedMatches = new Set()
-  const dataChangeRequests = []
-  const recoveryRequests = []
 
   async function withTransaction(fn) {
     const client = await pool.connect()
@@ -110,12 +116,15 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       auditLogsRes,
       settingsRes,
       caseMessagesRes,
+      dismissedRes,
+      changesRes,
+      recoveryRes,
     ] = await Promise.all([
       db.query(`
         SELECT id, name, email, nim, password_hash, role, active, status,
                identity_type, identity_number, whatsapp, pending_whatsapp, requested_role,
                review_reason, reviewed_by, reviewed_at, resubmit_count, proof_attachment,
-               restricted, restriction_reason, warning_count, service_unit_id
+               restricted, restriction_reason, warning_count, service_unit_id, display_name, avatar_ref, user_type, study_program, requested_service_unit
         FROM accounts
       `),
       db.query('SELECT account_id, name, storage_location FROM campus_services'),
@@ -132,17 +141,17 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         FROM reports
         ORDER BY id DESC
       `),
-      db.query(`SELECT id, report_id, sender_id, target_id, code_ciphertext, attempts, state FROM deposits WHERE state = 'pending'`),
+      db.query(`SELECT id, report_id, sender_id, target_id, code_ciphertext, attempts, expires_at FROM deposits WHERE state = 'pending'`),
       db.query(`
         SELECT id, report_id, claimant_id, state, version, evidence, attachment_ref,
                decision_reason, appeal_reason, waiting_since, reminder_hours, appeal_until,
-               decided_by, mediation_notes
+               decided_by, mediation_notes, linked_lost_id
         FROM claims
         ORDER BY waiting_since ASC, id ASC
       `),
       db.query('SELECT id, claim_id, author_id, author_label, message, sent_at, (image_bytes IS NOT NULL) AS has_image FROM claim_messages ORDER BY id ASC'),
       db.query('SELECT claim_id, account_id, read_count FROM claim_reads'),
-      db.query('SELECT claim_id, pickup_code_ciphertext, attempts, confirmed_at FROM handovers'),
+      db.query('SELECT claim_id, pickup_code_ciphertext, attempts, confirmed_at, expires_at FROM handovers'),
       db.query('SELECT id, report_id, author_id, complaint, resolution, category, status, notes, resolved_by FROM complaints ORDER BY id ASC'),
       db.query('SELECT report_id, message, recorded_at FROM report_logs ORDER BY id ASC'),
       db.query('SELECT id, recipient_id, report_id, matched_lost_id, message, sent_at, event_type, internal_path, read_at FROM notifications ORDER BY id DESC'),
@@ -156,7 +165,10 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       db.query('SELECT id, admin_id, report_id, claim_id, case_type, reason, granted_at, expires_at, revoked_at, revoked_reason FROM chat_access_grants ORDER BY granted_at DESC LIMIT 200'),
       db.query('SELECT id, actor_id, actor_role, action, target_type, target_id, reason, outcome, metadata, created_at FROM audit_logs ORDER BY id DESC LIMIT 200'),
       db.query('SELECT key, value FROM system_settings'),
-      db.query('SELECT id, report_id, party_id, claim_id, sender_id, sender_role, sender_name, kind, message, attachment_ref, deadline_at, request_status, reply_to_id, read_by_admin, read_by_user, created_at FROM case_messages ORDER BY created_at ASC, id ASC').catch(() => ({ rows: [] })),
+      db.query('SELECT id, report_id, party_id, claim_id, sender_id, sender_role, sender_name, kind, message, attachment_ref, deadline_at, request_status, reply_to_id, read_by_admin, read_by_user, created_at FROM case_messages ORDER BY created_at ASC, id ASC'),
+      db.query('SELECT lost_id, found_id FROM dismissed_report_matches'),
+      db.query('SELECT id, account_id, field_name, old_value, new_value, reason, status, review_reason, created_at FROM account_data_change_requests ORDER BY created_at DESC'),
+      db.query('SELECT id, account_id, note, status, review_reason, token_expires_at, created_at FROM account_recovery_requests ORDER BY created_at DESC LIMIT 100'),
     ])
 
     const accounts = new Map(
@@ -165,6 +177,11 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         {
           id: row.id,
           name: row.name,
+          displayName: row.display_name,
+          avatar: row.avatar_ref,
+          userType: row.user_type,
+          studyProgram: row.study_program,
+          requestedServiceUnit: row.requested_service_unit,
           email: row.email,
           nim: row.nim,
           role: row.role,
@@ -200,7 +217,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         row.claim_id,
         row.confirmed_at
           ? null
-          : { code: decodeCode(row.pickup_code_ciphertext), attempts: row.attempts },
+          : { code: decodeCode(row.pickup_code_ciphertext), attempts: row.attempts, expiresAt: new Date(row.expires_at).getTime() },
       ]),
     )
 
@@ -244,6 +261,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         messages: claimMessagesMap.get(row.id) || [],
         lastRead: claimReadsMap.get(row.id) || {},
         pickup: handoverMap.get(row.id) || null,
+        linkedLostId: row.linked_lost_id || null,
       })
     }
 
@@ -290,6 +308,8 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         custodian: row.custodian_id || null,
         target: pending?.target_id || null,
         deposit: pending ? decodeCode(pending.code_ciphertext) : null,
+        depositId: pending?.id,
+        depositExpiresAt: pending ? new Date(pending.expires_at).getTime() : null,
         depositAttempts: pending?.attempts || 0,
         reportVersion: row.report_version,
         lastActivity: new Date(row.last_activity_at).getTime(),
@@ -433,6 +453,18 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     }))
 
     const systemSettings = Object.fromEntries(settingsRes.rows.map(row => [row.key, row.value]))
+    const dismissedMatches = new Set(dismissedRes.rows.map(row => matchKey(row.lost_id, row.found_id)))
+    const dataChangeRequests = changesRes.rows.map(row => ({
+      id: row.id, accountId: row.account_id, accountName: accounts.get(row.account_id)?.name,
+      fieldName: row.field_name, oldValue: row.old_value, newValue: row.new_value, reason: row.reason,
+      status: row.status, reviewReason: row.review_reason, createdAt: new Date(row.created_at).getTime(),
+    }))
+    const recoveryRequests = recoveryRes.rows.map(row => {
+      const account = accounts.get(row.account_id)
+      return { id: row.id, accountId: row.account_id, accountName: account?.name, email: account?.email,
+        identityNumber: account?.identityNumber, note: row.note, status: row.status, reviewReason: row.review_reason,
+        tokenExpiresAt: row.token_expires_at ? new Date(row.token_expires_at).getTime() : null, createdAt: new Date(row.created_at).getTime() }
+    })
     const caseMessages = caseMessagesRes.rows.map(row => ({
       id: row.id,
       reportId: row.report_id,
@@ -528,7 +560,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
     for (const row of recipientRows) {
       const pref = await outbox.getPreference(db, row.id, eventType)
-      if (pref.inAppEnabled) {
+      if (opts.required || pref.inAppEnabled) {
         if (matchedLostId) {
           await db.query(
             `INSERT INTO notifications (recipient_id, report_id, matched_lost_id, message, event_type, internal_path)
@@ -559,7 +591,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
   async function upsertChatNotice(db, recipientId, reportId, itemName, senderName, internalPath) {
     if (!recipientId || !reportId) return
-    const pref = await outbox.getPreference(recipientId, 'chat_message', db)
+    const pref = await outbox.getPreference(db, recipientId, 'chat_message')
     if (!pref.inAppEnabled) return
     const existing = await db.query(
       `SELECT id, message FROM notifications
@@ -592,24 +624,32 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     )
   }
 
-  async function sweepDeadlines(db, state) {
+  async function sweepDeadlines(db, state, onlyReportId) {
     const now = Date.now()
+    const settings = resolveSettings(state.systemSettings)
     let changed = false
-    for (const i of state.items) {
+    const orderedItems = [...state.items.filter(item => item.type === 'temuan'), ...state.items.filter(item => item.type === 'hilang')]
+    for (const i of orderedItems) {
+      if (onlyReportId && i.id !== onlyReportId) continue
       if (i.archived || inArchive(i)) continue
       if (i.type === 'hilang') {
         if (hasTransaction(state.items, i)) continue
         const age = (now - i.lastActivity) / DAY
-        if (age >= 30) {
-          await db.query('UPDATE reports SET inactive = true WHERE id = $1', [i.id])
-          await addLog(db, i.id, 'Laporan kehilangan diarsipkan setelah 30 hari tanpa pembaruan')
+        if (age >= settings.lostArchiveDays) {
+          const update = await db.query(`UPDATE reports SET inactive = true WHERE id = $1 AND NOT inactive AND NOT archived AND NOT cancelled AND NOT returned
+            AND last_activity_at <= $2 RETURNING id`, [i.id, new Date(now - settings.lostArchiveDays * DAY)])
+          if (!update.rows.length) continue
+          await addLog(db, i.id, `Laporan kehilangan diarsipkan setelah ${settings.lostArchiveDays} hari tanpa pembaruan`)
           await addNotice(db, i.author, i.id, 'Laporan kehilangan masuk arsip. Aktifkan kembali jika barang masih dicari.')
           changed = true
         } else {
-          const day = age >= 14 ? 14 : age >= 7 ? 7 : 0
+          const day = age >= settings.lostReminderSecondDays ? 14 : age >= settings.lostReminderFirstDays ? 7 : 0
           if (day > (i.reminded || 0)) {
-            await db.query('UPDATE reports SET reminded_days = $2 WHERE id = $1', [i.id, day])
-            await addNotice(db, i.author, i.id, 'Sudah ' + day + ' hari. Konfirmasi apakah barang masih dicari.')
+            const elapsed = day === 14 ? settings.lostReminderSecondDays : settings.lostReminderFirstDays
+            const update = await db.query(`UPDATE reports SET reminded_days = $2 WHERE id = $1 AND reminded_days < $2
+              AND NOT archived AND NOT inactive AND NOT cancelled AND NOT returned AND last_activity_at <= $3 RETURNING id`, [i.id, day, new Date(now - elapsed * DAY)])
+            if (!update.rows.length) continue
+            await addNotice(db, i.author, i.id, `Sudah ${elapsed} hari. Konfirmasi apakah barang masih dicari.`)
             changed = true
           }
         }
@@ -617,16 +657,22 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         for (const c of i.claims) {
           if (c.state !== 'Menunggu') continue
           const hours = (now - c.waitSince) / (DAY / 24)
-          const threshold = hours >= 72 ? 72 : hours >= 48 ? 48 : hours >= 24 ? 24 : 0
+          const threshold = hours >= settings.claimEscalationHours ? 72 : hours >= settings.claimReminderSecondHours ? 48 : hours >= settings.claimReminderFirstHours ? 24 : 0
           if (threshold <= (c.reminder || 0)) continue
-          await db.query('UPDATE claims SET reminder_hours = $2 WHERE id = $1', [c.id, threshold])
+          const elapsed = { 24: settings.claimReminderFirstHours, 48: settings.claimReminderSecondHours, 72: settings.claimEscalationHours }[threshold]
+          const report = await db.query('SELECT id, custodian_id, in_arbitration FROM reports WHERE id = $1 AND NOT returned AND NOT cancelled AND NOT archived FOR UPDATE', [i.id])
+          if (!report.rows.length) continue
+          const update = await db.query(`UPDATE claims SET reminder_hours = $2 WHERE id = $1 AND state = 'Menunggu'
+            AND reminder_hours < $2 AND waiting_since <= $3 RETURNING id`, [c.id, threshold, new Date(now - elapsed * 3_600_000)])
+          if (!update.rows.length) continue
           if (threshold === 72) {
             await db.query('UPDATE reports SET in_arbitration = true WHERE id = $1', [i.id])
             await addLog(db, i.id, 'Klaim tertunda diteruskan ke admin')
-            await addNotice(db, 'admin', i.id, 'Klaim belum diputus setelah 72 jam.')
+            await addNotice(db, 'admin', i.id, `Klaim belum diputus setelah ${elapsed} jam.`)
             await addNotice(db, c.actor, i.id, 'Klaimmu diteruskan ke admin.')
           } else {
-            await addNotice(db, i.arbitration ? 'admin' : i.custodian, i.id, 'Klaim menunggu pemeriksaan selama ' + threshold + ' jam.')
+            const { in_arbitration, custodian_id } = report.rows[0]
+            await addNotice(db, in_arbitration ? 'admin' : custodian_id, i.id, `Klaim menunggu pemeriksaan selama ${elapsed} jam.`)
           }
           changed = true
         }
@@ -651,23 +697,32 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     if (!token) return undefined
     const res = await pool.query(
       `SELECT a.id, a.name, a.email, a.nim, a.role, a.active, a.status,
-              a.identity_type, a.identity_number, a.whatsapp, a.pending_whatsapp, a.restricted
+              a.identity_type, a.identity_number, a.whatsapp, a.pending_whatsapp, a.restricted, a.service_unit_id,
+              a.display_name, a.avatar_ref, a.user_type, a.study_program, a.requested_service_unit, a.requested_role, a.review_reason
        FROM sessions s
        JOIN accounts a ON a.id = s.account_id
        WHERE s.token_digest = $1 AND (s.expires_at IS NULL OR s.expires_at > now())`,
       [sha256(token)],
     )
     const row = res.rows[0]
-    if (!row) return undefined
+    if (!row || accountStatus(row) === ACCOUNT_STATUS.SUSPENDED) return undefined
     return {
       id: row.id,
       name: row.name,
+      displayName: row.display_name,
+      avatar: row.avatar_ref,
+      userType: row.user_type,
+      studyProgram: row.study_program,
+      requestedServiceUnit: row.requested_service_unit,
+      requestedRole: row.requested_role,
+      reviewReason: row.review_reason,
       email: row.email,
       nim: row.nim,
       role: row.role,
       active: row.active,
       status: row.status,
       restricted: Boolean(row.restricted),
+      serviceUnitId: row.service_unit_id || null,
       identityType: row.identity_type || (row.nim ? 'NIM' : null),
       identityNumber: row.identity_number || row.nim || null,
       whatsapp: row.whatsapp || null,
@@ -677,14 +732,14 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
   async function createSession(db, account) {
     const status = accountStatus(account)
-    check(status === ACCOUNT_STATUS.ACTIVE, statusBlockedMessage(status), 403)
+    check(status !== ACCOUNT_STATUS.SUSPENDED, statusBlockedMessage(status), 403)
     const token = randomUUID()
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS)
     await db.query(
       'INSERT INTO sessions (token_digest, account_id, expires_at) VALUES ($1, $2, $3)',
       [sha256(token), account.id, expiresAt],
     )
-    return { token, expiresAt: expiresAt.getTime(), user: selfUser(account) }
+    return { token, expiresAt: expiresAt.getTime(), status, user: selfUser(account) }
   }
 
   async function assertOtpRateLimits(client, whatsapp, ip) {
@@ -816,11 +871,11 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
                  status = 'PENDING_APPROVAL', active = false, review_reason = NULL,
                  reviewed_by = NULL, reviewed_at = NULL, resubmit_count = resubmit_count + 1,
                  privacy_consent_at = now(), honesty_pledge_at = now(),
-                 proof_attachment = $10
+                 proof_attachment = $10, user_type = $11, study_program = $12, requested_service_unit = $13
              WHERE id = $1`,
             [
               resubmitCandidate.id, input.name, input.email, input.nim, input.identityType,
-              input.identityNumber, input.whatsapp, input.requestedRole, hash, input.proofAttachment,
+              input.identityNumber, input.whatsapp, input.requestedRole, hash, input.proofAttachment, input.userType, input.studyProgram, input.requestedServiceUnit,
             ],
           )
           await addNotice(client, 'admin', null, `Pengajuan ulang pendaftaran dari ${input.name} menunggu verifikasi admin.`, null, {
@@ -828,7 +883,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
             internalPath: '/admin/pengguna',
           })
           return {
-            status: ACCOUNT_STATUS.PENDING_APPROVAL,
+            ...await createSession(client, { ...input, id: resubmitCandidate.id, role: 'user', active: false, status: ACCOUNT_STATUS.PENDING_APPROVAL }),
             accountId: resubmitCandidate.id,
             message: 'Pendaftaran ulang berhasil dikirim dan sedang menunggu verifikasi Admin.',
           }
@@ -860,19 +915,20 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
           `INSERT INTO accounts (
              id, name, email, nim, identity_type, identity_number, whatsapp,
              requested_role, role, password_hash, status, active,
-             privacy_consent_at, honesty_pledge_at, proof_attachment
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'user',$9,'PENDING_APPROVAL',false,now(),now(),$10)`,
+             privacy_consent_at, honesty_pledge_at, proof_attachment, user_type, study_program, requested_service_unit
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'user',$9,'PENDING_APPROVAL',false,now(),now(),$10,$11,$12,$13)`,
           [
             id, input.name, input.email, input.nim, input.identityType, input.identityNumber,
-            input.whatsapp, input.requestedRole, hash, input.proofAttachment,
+            input.whatsapp, input.requestedRole, hash, input.proofAttachment, input.userType, input.studyProgram, input.requestedServiceUnit,
           ],
         )
         await addNotice(client, 'admin', null, `Pendaftaran baru dari ${input.name} menunggu verifikasi admin.`, null, {
           eventType: 'admin_registration_queue',
           internalPath: '/admin/pengguna',
         })
+        await addNotice(client, id, null, 'Pendaftaran diterima dan sedang menunggu verifikasi admin.', null, { internalPath: '/profil', required: true })
         return {
-          status: ACCOUNT_STATUS.PENDING_APPROVAL,
+          ...await createSession(client, { ...input, id, role: 'user', active: false, status: ACCOUNT_STATUS.PENDING_APPROVAL }),
           accountId: id,
           message: 'Pendaftaran berhasil dikirim dan sedang menunggu verifikasi Admin. Anda sudah dapat masuk untuk memantau status pendaftaran.',
         }
@@ -890,6 +946,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
     let loginFailure = null
     const sessionResult = await withTransaction(async client => {
+      await client.query('INSERT INTO login_attempts (attempt_key) VALUES ($1) ON CONFLICT DO NOTHING', [attemptKey])
       const lockRes = await client.query(
         'SELECT attempts, locked_until, updated_at FROM login_attempts WHERE attempt_key = $1 FOR UPDATE',
         [attemptKey],
@@ -903,7 +960,8 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
       const res = await client.query(
         `SELECT id, name, email, nim, password_hash, role, active, status,
-                identity_type, identity_number, whatsapp, pending_whatsapp
+                identity_type, identity_number, whatsapp, pending_whatsapp, display_name, avatar_ref,
+                user_type, study_program, requested_service_unit, requested_role, review_reason, service_unit_id, restricted
          FROM accounts
          WHERE email = $1 OR nim = $2 OR lower(identity_number) = $1 OR ($3::text IS NOT NULL AND whatsapp = $3)
          LIMIT 1`,
@@ -938,6 +996,15 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const account = {
         id: row.id,
         name: row.name,
+        displayName: row.display_name,
+        avatar: row.avatar_ref,
+        userType: row.user_type,
+        studyProgram: row.study_program,
+        requestedServiceUnit: row.requested_service_unit,
+        requestedRole: row.requested_role,
+        reviewReason: row.review_reason,
+        serviceUnitId: row.service_unit_id,
+        restricted: row.restricted,
         email: row.email,
         nim: row.nim,
         role: row.role,
@@ -965,69 +1032,45 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
   async function forgotPassword(b) {
     const login = field(b.login, 'identitas, email, atau nomor telepon', 120)
-    const note = optionalField(b.note, 500)
+    const note = b.note ? field(b.note, 'catatan pemulihan', 500) : ''
     const loginLower = login.toLowerCase()
     const normalizedWa = tryNormalizeWhatsApp(login)
     return withTransaction(async client => {
       const res = await client.query(
-        `SELECT id, name, email, nim, identity_number, status, active
+        `SELECT id, name, role, status
          FROM accounts
          WHERE email = $1 OR nim = $2 OR lower(identity_number) = $1 OR ($3::text IS NOT NULL AND whatsapp = $3)
          LIMIT 1`,
         [loginLower, login, normalizedWa],
       )
       const account = res.rows[0]
-      check(account && isAccountActive(account), 'Akun aktif tidak ditemukan untuk pemulihan sandi.', 404)
-      const reqId = randomUUID()
-      recoveryRequests.unshift({
-        id: reqId,
-        accountId: account.id,
-        accountName: account.name,
-        identityNumber: account.identity_number || account.nim || null,
-        email: account.email || null,
-        note: note || 'Permintaan reset kata sandi',
-        status: 'PENDING',
-        reviewReason: '',
-        token: null,
-        tokenExpiresAt: null,
-        createdAt: Date.now(),
-      })
-      await addNotice(client, 'admin', null, `Permintaan pemulihan kata sandi dari ${account.name} menunggu verifikasi admin.`, null, {
-        eventType: 'account_security',
-        internalPath: '/admin/pengguna',
-      })
+      if (account && account.role !== 'admin' && account.status !== ACCOUNT_STATUS.SUSPENDED) {
+        await client.query('INSERT INTO account_recovery_requests (id, account_id, note) VALUES ($1,$2,$3)', [randomUUID(), account.id, note || ''])
+        await addNotice(client, 'admin', null, `Permintaan pemulihan kata sandi dari ${account.name} menunggu verifikasi admin.`, null, {
+          eventType: 'account_security', internalPath: '/admin/pengguna',
+        })
+      }
       return {
-        requestId: reqId,
-        message: 'Permintaan pemulihan kata sandi telah dikirim ke Admin. Setelah diverifikasi, gunakan token pemulihan yang diberikan Admin.',
+        message: 'Permintaan pemulihan diterima. Jika data sesuai, Admin akan memverifikasi identitas dan menerbitkan kode sekali pakai.',
       }
     })
   }
 
   async function resetPassword(b) {
-    const login = field(b.login, 'identitas, email, atau nomor telepon', 120)
-    const loginLower = login.toLowerCase()
-    const normalizedWa = tryNormalizeWhatsApp(login)
     const token = field(b.token || b.code, 'token pemulihan', 64).trim()
     const newPassword = field(b.newPassword, 'kata sandi baru', 128)
     check(newPassword.length >= 8, 'Kata sandi baru minimal 8 karakter.', 400)
 
     return withTransaction(async client => {
-      const res = await client.query(
-        `SELECT id, status, active
-         FROM accounts
-         WHERE email = $1 OR nim = $2 OR lower(identity_number) = $1 OR ($3::text IS NOT NULL AND whatsapp = $3)
-         LIMIT 1 FOR UPDATE`,
-        [loginLower, login, normalizedWa],
-      )
-      const account = res.rows[0]
-      check(account && isAccountActive(account), 'Akun aktif tidak ditemukan.', 404)
-      const rec = recoveryRequests.find(r => r.accountId === account.id && r.status === 'APPROVED' && r.token === token)
+      const { rows: [rec] } = await client.query(`SELECT id, account_id, token_expires_at FROM account_recovery_requests
+        WHERE token_hash = $1 AND status = 'APPROVED' FOR UPDATE`, [hashRecoveryToken(token)])
       check(rec, 'Token pemulihan tidak valid atau belum diterbitkan oleh Admin.', 400)
-      check(Date.now() <= rec.tokenExpiresAt, 'Token pemulihan sudah kedaluwarsa. Ajukan permintaan baru.', 400)
-      rec.status = 'USED'
-      rec.token = null
-      await client.query('UPDATE accounts SET password_hash = $2 WHERE id = $1', [account.id, hashPassword(newPassword)])
-      await client.query('DELETE FROM sessions WHERE account_id = $1', [account.id])
+      check(!codeExpired(new Date(rec.token_expires_at).getTime()), 'Token pemulihan sudah kedaluwarsa. Ajukan permintaan baru.', 400)
+      const changed = await client.query("UPDATE accounts SET password_hash = $2 WHERE id = $1 AND status <> 'SUSPENDED' RETURNING id", [rec.account_id, hashPassword(newPassword)])
+      check(changed.rows.length, 'Akun tidak tersedia untuk pemulihan.', 404)
+      await client.query("UPDATE account_recovery_requests SET status = 'COMPLETED', token_hash = NULL WHERE id = $1", [rec.id])
+      await client.query('DELETE FROM sessions WHERE account_id = $1', [rec.account_id])
+      await addNotice(client, rec.account_id, null, 'Kata sandi telah diperbarui. Semua sesi lama dicabut.', null, { internalPath: '/masuk', required: true })
       return { message: 'Kata sandi berhasil diperbarui. Semua sesi lama telah dicabut, silakan masuk kembali.' }
     })
   }
@@ -1237,7 +1280,10 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         if (target.requested_role && ['user', 'staff'].includes(target.requested_role)) {
           nextRole = target.requested_role
         }
-        if (b.serviceUnitId) nextServiceUnit = String(b.serviceUnitId).trim()
+        if (nextRole === 'staff' && b.serviceUnitId) {
+          nextServiceUnit = field(b.serviceUnitId, 'unit layanan', 60)
+          check((await client.query('SELECT id FROM faculty_services WHERE id = $1 AND active', [nextServiceUnit])).rows.length, 'Pilih unit layanan fakultas yang aktif.', 400)
+        }
       } else if (decision === 'request_revision') {
         check([ACCOUNT_STATUS.PENDING_APPROVAL, ACCOUNT_STATUS.NEEDS_REVISION, ACCOUNT_STATUS.PENDING_OTP].includes(current), 'Hanya pendaftaran yang menunggu verifikasi yang dapat diminta perbaikan.', 409)
         nextStatus = ACCOUNT_STATUS.NEEDS_REVISION
@@ -1311,16 +1357,12 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
   async function updateSafeProfile(u, b = {}) {
     allow(isAccountActive(u))
-    const phone = b.whatsapp !== undefined ? normalizeWhatsApp(b.whatsapp) : null
-    const email = b.email !== undefined ? field(b.email, 'email', 120).toLowerCase() : null
-    check(phone || email, 'Tidak ada perubahan data kontak yang dikirim.', 400)
-    return withTransaction(async client => {
-      await client.query(
-        `UPDATE accounts SET whatsapp = COALESCE($2, whatsapp), email = COALESCE($3, email) WHERE id = $1`,
-        [u.id, phone, email],
-      )
-      return { message: 'Informasi kontak berhasil diperbarui.' }
-    })
+    allow(Object.keys(b).every(key => ['displayName', 'avatar'].includes(key)))
+    const displayName = b.displayName === undefined ? null : field(b.displayName, 'nama tampilan', 60)
+    const avatar = b.avatar ? image(b.avatar) : null
+    await pool.query(`UPDATE accounts SET display_name = COALESCE($2, display_name),
+      avatar_ref = CASE WHEN $3 THEN $4 ELSE avatar_ref END WHERE id = $1`, [u.id, displayName, b.avatar !== undefined, avatar])
+    return { message: 'Profil tampilan berhasil diperbarui.' }
   }
 
   async function changePassword(u, b = {}, currentToken = null) {
@@ -1328,40 +1370,43 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     const currentPassword = field(b.currentPassword, 'kata sandi saat ini', 128)
     const newPassword = field(b.newPassword, 'kata sandi baru', 128)
     check(newPassword.length >= 8, 'Kata sandi baru minimal 8 karakter.', 400)
+    if (b.confirmPassword !== undefined) check(b.confirmPassword === newPassword, 'Konfirmasi kata sandi baru tidak cocok.', 400)
     return withTransaction(async client => {
       const res = await client.query('SELECT id, password_hash FROM accounts WHERE id = $1 FOR UPDATE', [u.id])
       const row = res.rows[0]
       check(row && verifyPassword(currentPassword, row.id, row.password_hash).valid, 'Kata sandi saat ini tidak sesuai.', 401)
       await client.query('UPDATE accounts SET password_hash = $2 WHERE id = $1', [u.id, hashPassword(newPassword)])
-      if (currentToken) {
-        await client.query('DELETE FROM sessions WHERE account_id = $1 AND token <> $2', [u.id, currentToken])
+      if (b.logoutOtherSessions && currentToken) {
+        await client.query('DELETE FROM sessions WHERE account_id = $1 AND token_digest <> $2', [u.id, sha256(currentToken)])
       }
+      await addNotice(client, u.id, null, 'Kata sandi akun Anda berhasil diubah.', null, { internalPath: '/profil', required: true })
       return { message: 'Kata sandi berhasil diperbarui.' }
     })
   }
 
   async function submitDataChangeRequest(u, b = {}) {
-    allow(isAccountActive(u))
+    allow(personal(u) && isAccountActive(u))
     const fieldName = field(b.fieldName, 'kolom perubahan', 40)
-    const newValue = field(b.newValue, 'nilai baru', 120)
+    check(Object.hasOwn(profileChangeColumns, fieldName), 'Jenis data tidak dapat diajukan.', 400)
+    let newValue = field(b.newValue, 'nilai baru', 120)
+    if (fieldName === 'name') newValue = field(newValue, 'nama lengkap', 80)
+    if (fieldName === 'identityNumber') newValue = normalizeIdentity(u.identityType || 'NIM', newValue).identityNumber
+    if (fieldName === 'whatsapp') newValue = normalizeWhatsApp(newValue)
+    if (fieldName === 'email') {
+      newValue = newValue.toLowerCase()
+      check(/^\S+@\S+\.\S+$/.test(newValue), 'Format email tidak valid.', 400)
+    }
+    if (fieldName === 'studyProgram') check(STUDY_PROGRAMS.includes(newValue), 'Program studi tidak valid.', 400)
     const reason = field(b.reason, 'alasan perubahan', 500)
     const reqId = randomUUID()
-    dataChangeRequests.unshift({
-      id: reqId,
-      accountId: u.id,
-      accountName: u.name,
-      fieldName,
-      oldValue: u[fieldName] || '',
-      newValue,
-      reason,
-      status: 'PENDING',
-      reviewReason: '',
-      createdAt: Date.now(),
+    return withTransaction(async client => {
+      await client.query(`INSERT INTO account_data_change_requests (id, account_id, field_name, old_value, new_value, reason)
+        VALUES ($1,$2,$3,$4,$5,$6)`, [reqId, u.id, fieldName, fieldName === 'whatsapp' ? (maskWhatsApp(u.whatsapp) || '') : (u[fieldName] || ''), newValue, reason])
+      await addNotice(client, 'admin', null, `Permintaan perubahan data (${fieldName}) dari ${u.name} menunggu persetujuan.`, null, {
+        eventType: 'account_security', internalPath: '/admin/pengguna',
+      })
+      return { id: reqId, status: 'PENDING', message: 'Permintaan perubahan data telah dikirim ke Admin.' }
     })
-    await addNotice(pool, 'admin', null, `Permintaan perubahan data (${fieldName}) dari ${u.name} menunggu persetujuan.`, null, {
-      eventType: 'account_security', internalPath: '/admin/pengguna',
-    })
-    return { id: reqId, status: 'PENDING', message: 'Permintaan perubahan data telah dikirim ke Admin.' }
   }
 
   async function reviewDataChangeRequest(u, reqId, b = {}) {
@@ -1369,21 +1414,31 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     const decision = field(b.decision, 'keputusan', 20).toLowerCase()
     check(['approve', 'reject'].includes(decision), 'Keputusan harus approve atau reject.', 400)
     const reason = field(b.reason, 'alasan keputusan', 500)
-    const req = dataChangeRequests.find(r => r.id === reqId)
-    check(req && req.status === 'PENDING', 'Permintaan perubahan data tidak ditemukan atau sudah diproses.', 404)
-    req.status = decision === 'approve' ? 'APPROVED' : 'REJECTED'
-    req.reviewReason = reason
-    if (decision === 'approve') {
-      const colMap = { name: 'name', identityNumber: 'identity_number', identityType: 'identity_type', email: 'email', whatsapp: 'whatsapp' }
-      const col = colMap[req.fieldName]
-      if (col) {
-        await pool.query(`UPDATE accounts SET ${col} = $2 WHERE id = $1`, [req.accountId, req.newValue])
+    return withTransaction(async client => {
+      const { rows: [req] } = await client.query('SELECT * FROM account_data_change_requests WHERE id::text = $1 FOR UPDATE', [reqId])
+      check(req?.status === 'PENDING', 'Permintaan perubahan data tidak ditemukan atau sudah diproses.', 404)
+      const approved = decision === 'approve'
+      if (approved) {
+        const column = profileChangeColumns[req.field_name]
+        try {
+          if (req.field_name === 'identityNumber') {
+            const duplicate = await client.query('SELECT 1 FROM accounts WHERE id <> $1 AND (lower(identity_number) = lower($2) OR nim = $2) LIMIT 1', [req.account_id, req.new_value])
+            check(!duplicate.rows.length, 'Nomor identitas sudah dipakai akun lain.')
+            await client.query("UPDATE accounts SET identity_number = $2, nim = CASE WHEN identity_type = 'NIM' OR nim IS NOT NULL THEN $2 ELSE nim END WHERE id = $1", [req.account_id, req.new_value])
+          } else {
+            await client.query(`UPDATE accounts SET ${column} = $2 WHERE id = $1`, [req.account_id, req.new_value])
+          }
+        } catch (error) {
+          if (error.code === '23505') check(false, 'Nilai baru sudah dipakai akun lain.')
+          throw error
+        }
       }
-    }
-    await addNotice(pool, req.accountId, null, `Permintaan perubahan ${req.fieldName} Anda telah ${decision === 'approve' ? 'disetujui' : 'ditolak'} admin.`, null, {
-      eventType: 'account_security', internalPath: '/profil',
+      const status = approved ? 'APPROVED' : 'REJECTED'
+      await client.query('UPDATE account_data_change_requests SET status = $2, review_reason = $3, reviewed_by = $4 WHERE id = $1', [req.id, status, reason, u.id])
+      await addNotice(client, req.account_id, null, `Permintaan perubahan data Anda telah ${approved ? 'disetujui' : 'ditolak'} admin.`, null, { internalPath: '/profil', required: true })
+      await addAudit(client, u, approved ? 'data_change_approved' : 'data_change_rejected', 'account', req.account_id, reason, 'success', { field: req.field_name })
+      return { id: req.id, status }
     })
-    return { id: req.id, status: req.status }
   }
 
   async function reviewRecoveryRequest(u, reqId, b = {}) {
@@ -1391,22 +1446,24 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     const decision = field(b.decision, 'keputusan', 20).toLowerCase()
     check(['approve', 'reject'].includes(decision), 'Keputusan harus approve atau reject.', 400)
     const reason = field(b.reason, 'alasan keputusan', 500)
-    const req = recoveryRequests.find(r => r.id === reqId)
-    check(req && req.status === 'PENDING', 'Permintaan pemulihan akun tidak ditemukan atau sudah diproses.', 404)
-    req.reviewReason = reason
-    if (decision === 'approve') {
-      req.status = 'APPROVED'
-      req.token = randomUUID().slice(0, 8).toUpperCase()
-      req.tokenExpiresAt = Date.now() + 30 * 60_000
-      return { id: req.id, status: req.status, token: req.token, tokenExpiresAt: req.tokenExpiresAt }
-    }
-    req.status = 'REJECTED'
-    return { id: req.id, status: req.status }
+    return withTransaction(async client => {
+      const status = decision === 'approve' ? 'APPROVED' : 'REJECTED'
+      const recoveryToken = decision === 'approve' ? 'FB-' + randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase() : null
+      const expiresAt = recoveryToken ? Date.now() + RECOVERY_TOKEN_TTL_MS : null
+      const { rows: [req] } = await client.query(`UPDATE account_recovery_requests SET status = $2, review_reason = $3,
+        reviewed_by = $4, token_hash = $5, token_expires_at = $6 WHERE id::text = $1 AND status = 'PENDING' RETURNING id, account_id`,
+      [reqId, status, reason, u.id, recoveryToken ? hashRecoveryToken(recoveryToken) : null, expiresAt ? new Date(expiresAt) : null])
+      check(req, 'Permintaan pemulihan akun tidak ditemukan atau sudah diproses.', 404)
+      await addNotice(client, req.account_id, null, recoveryToken
+        ? 'Pemulihan disetujui admin. Gunakan kode yang diberikan melalui kanal resmi.' : 'Permintaan pemulihan ditolak admin.', null, { internalPath: '/profil', required: true })
+      await addAudit(client, u, recoveryToken ? 'recovery_approved' : 'recovery_rejected', 'account', req.account_id, reason)
+      return { id: req.id, status, ...(recoveryToken ? { recoveryToken, expiresAt } : {}) }
+    })
   }
 
   async function snapshot(actor) {
     let state = await loadState(pool)
-    if (await sweepDeadlines(pool, state)) {
+    if (await withTransaction(client => sweepDeadlines(client, state))) {
       state = await loadState(pool)
     }
     return createReportQueries(state).snapshot(actor)
@@ -1414,28 +1471,29 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
   async function search(actor, filters) {
     let state = await loadState(pool)
-    if (await sweepDeadlines(pool, state)) {
+    if (await withTransaction(client => sweepDeadlines(client, state))) {
       state = await loadState(pool)
     }
     return createReportQueries(state).search(actor, filters)
   }
 
   async function create(u, b) {
-    allow(['user', 'staff'].includes(u.role))
+    allow(personal(u) && isAccountActive(u) && !u.restricted)
     return withTransaction(async client => {
       const requestId = b.requestId ? field(b.requestId, 'ID pengiriman', 80) : null
       if (requestId) {
+        await client.query('SELECT id FROM accounts WHERE id = $1 FOR UPDATE', [u.id])
         const existing = await client.query(
-          `SELECT rs.report_id, d.code_ciphertext
+          `SELECT rs.report_id, d.code_ciphertext, d.expires_at
            FROM report_submissions rs
-           LEFT JOIN deposits d ON d.id = rs.initial_deposit_id
+           LEFT JOIN deposits d ON d.id = rs.initial_deposit_id AND d.state = 'pending' AND d.attempts < 5
            WHERE rs.account_id = $1 AND rs.request_id = $2`,
           [u.id, requestId],
         )
         if (existing.rowCount > 0) {
           return {
             id: existing.rows[0].report_id,
-            code: decodeCode(existing.rows[0].code_ciphertext),
+            code: codeExpired(new Date(existing.rows[0].expires_at).getTime()) ? null : decodeCode(existing.rows[0].code_ciphertext),
           }
         }
       }
@@ -1447,27 +1505,27 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const target = found && b.titip && u.role !== 'staff' ? field(b.to, 'tujuan penitipan', 40) : null
 
       const state = await loadState(client)
-      await sweepDeadlines(client, state)
 
       if (target) {
         const targetAcc = state.accounts.get(target)
-        check(targetAcc?.role === 'staff' && targetAcc.active, 'Petugas belum aktif.')
+        check(targetAcc?.role === 'staff' && isAccountActive(targetAcc) && !targetAcc.restricted, 'Petugas belum aktif.')
       }
 
       const linkedLost = b.linkedLost
-        ? state.items.find(entry => entry.id === Number(b.linkedLost) && entry.type === 'hilang' && !inArchive(entry) && !entry.archived)
+        ? state.items.find(entry => entry.id === Number(b.linkedLost) && entry.type === 'hilang' && entry.author !== u.id && !inArchive(entry) && !entry.archived && !entry.hiddenFromPublic)
         : null
       check(!b.linkedLost || (found && linkedLost), 'Laporan kehilangan terkait tidak tersedia.', 400)
 
+      const unit = found && u.role === 'staff' ? state.facultyServices.find(service => service.id === (u.serviceUnitId || u.id) && service.active) : null
       const storageLocation = found && u.role === 'staff'
-        ? (state.serviceMap.get(u.id)?.location || services[u.id]?.location || null)
+        ? (unit?.storageLocation || state.serviceMap.get(u.id)?.location || services[u.id]?.location || null)
         : null
 
       const inserted = await client.query(
         `INSERT INTO reports (
            author_id, custodian_id, linked_lost_id, type, name, category, color,
-           location, incident_date, description, secret_description, photo_ref, storage_location
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+           location, incident_date, description, secret_description, photo_ref, storage_location, service_unit_id
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
          RETURNING id`,
         [
           u.id,
@@ -1483,6 +1541,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
           fields.secret || '',
           fields.photo || null,
           storageLocation,
+          unit?.id || null,
         ],
       )
       const reportId = inserted.rows[0].id
@@ -1493,12 +1552,13 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       if (target) {
         depositCode = digits()
         const dep = await client.query(
-          `INSERT INTO deposits (report_id, sender_id, target_id, code_ciphertext)
-           VALUES ($1, $2, $3, $4)
+          `INSERT INTO deposits (report_id, sender_id, target_id, code_ciphertext, expires_at)
+           VALUES ($1, $2, $3, $4, $5)
            RETURNING id`,
-          [reportId, u.id, target, encodeCode(depositCode)],
+          [reportId, u.id, target, encodeCode(depositCode), codeDeadline(resolveSettings(state.systemSettings).depositCodeTtlHours)],
         )
         depositId = dep.rows[0].id
+        await addNotice(client, target, reportId, 'Ada permintaan penitipan baru.', null, { internalPath: '/petugas' })
       }
 
       if (requestId) {
@@ -1559,7 +1619,23 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     })
   }
 
+  async function validateClaimLoss(db, actor, input, omitClaim = null) {
+    if (input === undefined || input === null || input === '') return null
+    const id = Number(input)
+    check(Number.isInteger(id) && id > 0 && id <= 2147483647, 'Laporan kehilangan yang dipilih tidak tersedia.', 400)
+    const { rows: [lost] } = await db.query(`SELECT author_id, returned FROM reports WHERE id = $1 AND type = 'hilang' AND NOT archived AND NOT cancelled FOR UPDATE`, [id])
+    check(lost, 'Laporan kehilangan yang dipilih tidak tersedia.', 400)
+    allow(lost.author_id === actor.id)
+    check(!lost.returned, 'Laporan kehilangan tersebut sudah selesai.')
+    const conflict = await db.query(`SELECT 1 FROM claims c JOIN reports r ON r.id = c.report_id
+      WHERE c.linked_lost_id = $1 AND ($2::uuid IS NULL OR c.id <> $2) AND c.state IN ('Menunggu', 'Disetujui')
+      AND NOT r.archived AND NOT r.cancelled AND NOT r.returned LIMIT 1`, [id, omitClaim])
+    check(!conflict.rows.length, 'Laporan kehilangan ini sudah terhubung dengan klaim aktif pada barang lain.')
+    return id
+  }
+
   async function act(u, id, action, b) {
+    allow(isAccountActive(u))
     if (action === 'moderate-photo') return savePhotoModeration(u, id, b)
     const reportId = Number(id)
     check(Number.isInteger(reportId) && reportId > 0, 'Laporan tidak ditemukan.', 404)
@@ -1569,12 +1645,15 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
     await withTransaction(async client => {
       await client.query('SELECT id FROM reports WHERE id = $1 FOR UPDATE', [reportId])
-      const state = await loadState(client)
-      await sweepDeadlines(client, state)
+      let state = await loadState(client)
+      if (await sweepDeadlines(client, state, reportId)) state = await loadState(client)
       const queries = createReportQueries(state)
 
       const i = state.items.find(item => item.id === reportId && !item.archived && !item.cancelled)
       check(i, 'Laporan tidak ditemukan.', 404)
+      const settings = resolveSettings(state.systemSettings)
+      const holds = isItemCustodian(u, i)
+      check(!i.hiddenFromPublic || u.role === 'admin' || holds || i.author === u.id || i.target === u.id || i.claims.some(claim => claim.actor === u.id), 'Laporan tidak ditemukan.', 404)
 
       if (action === 'edit-report' || action === 'cancel-report') {
         allow(personal(u) && i.author === u.id)
@@ -1723,6 +1802,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       if (action === 'release-handover') {
         allow(u.role === 'admin')
         check(i.handoverHeld, 'Serah terima tidak sedang ditahan.')
+        check(!i.physicalCheckRequired, 'Selesaikan pemeriksaan fisik sebelum mencabut penahanan serah terima.')
         const reason = field(b.reason, 'alasan pencabutan penahanan', 500)
         await client.query('UPDATE reports SET handover_held = false, handover_hold_reason = NULL WHERE id = $1', [i.id])
         await addLog(client, i.id, 'Admin mencabut penahanan serah terima')
@@ -1736,6 +1816,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       if (action === 'mediation-decision') {
         allow(u.role === 'admin')
         check(i.type === 'temuan' && !i.returned && !i.cancelled, 'Kasus mediasi hanya berlaku untuk barang temuan yang belum dikembalikan.')
+        check(!i.target, 'Tunggu konfirmasi penerimaan titipan sebelum memutus mediasi.')
         check(i.arbitration || i.claims.some(cl => cl.appeal) || i.handoverHeld, 'Laporan ini tidak sedang dalam kasus mediasi atau keberatan aktif.')
         check(!i.claims.some(cl => cl.pickup), 'Serah terima sudah dimulai; batalkan persetujuan terlebih dahulu jika diperlukan.')
         const outcome = field(b.outcome, 'pilihan keputusan mediasi', 30)
@@ -1838,6 +1919,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         allow(i.author === u.id)
         check(i.type === 'hilang' && !i.returned, 'Laporan kehilangan sudah selesai.')
         if (action === 'found-elsewhere') {
+          check(!hasTransaction(state.items, i), 'Selesaikan transaksi terkait sebelum menutup laporan kehilangan.')
           await client.query('UPDATE reports SET returned = true, inactive = false, reminded_days = 0 WHERE id = $1', [i.id])
           await addLog(client, i.id, 'Pelapor mengonfirmasi barang sudah ditemukan')
         } else {
@@ -1850,18 +1932,44 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       }
 
       if (action === 'storage') {
-        allow(i.custodian === u.id && u.role === 'staff')
-        check(!i.returned, 'Barang sudah dikembalikan.')
+        allow(holds && u.role === 'staff')
+        check(i.type === 'temuan' && !i.returned, 'Lokasi simpan hanya dapat diubah untuk barang temuan aktif.')
         const location = field(b.location, 'lokasi penyimpanan', 160)
         await client.query('UPDATE reports SET storage_location = $2 WHERE id = $1', [i.id, location])
         await addLog(client, i.id, 'Petugas memperbarui lokasi penyimpanan')
         return
       }
 
+      if (action === 'staff-physical-check') {
+        allow(holds && u.role === 'staff')
+        check(i.type === 'temuan' && !i.returned, 'Pemeriksaan fisik hanya untuk barang temuan dalam penyimpanan.')
+        const outcome = field(b.outcome, 'hasil pemeriksaan fisik', 40)
+        check(['available', 'condition_changed', 'damaged', 'missing'].includes(outcome), 'Hasil pemeriksaan fisik tidak valid.', 400)
+        const incident = outcome === 'damaged' || outcome === 'missing'
+        const note = incident || b.note !== undefined ? field(b.note, 'catatan pemeriksaan fisik', 500) : ''
+        const label = { available: 'Barang tersedia dan dalam kondisi baik', condition_changed: 'Kondisi fisik barang berubah', damaged: 'Barang rusak', missing: 'Barang tidak ditemukan' }[outcome]
+        await client.query('INSERT INTO physical_inspections (report_id, staff_id, outcome, note) VALUES ($1, $2, $3, $4)', [i.id, u.id, outcome, note])
+        await client.query(
+          `UPDATE reports SET physical_check_required = $2, physical_check_note = $3,
+           handover_held = handover_held OR $2, handover_hold_reason = CASE WHEN $2 THEN $4 ELSE handover_hold_reason END
+           WHERE id = $1`, [i.id, incident, note ? `${label}: ${note}` : label, `Insiden penyimpanan: ${label}.`],
+        )
+        if (incident) {
+          await client.query('DELETE FROM handovers WHERE claim_id IN (SELECT id FROM claims WHERE report_id = $1) AND confirmed_at IS NULL', [i.id])
+          await addNotice(client, 'admin', i.id, `Insiden penyimpanan pada ${i.name}: ${label}.`, null, { internalPath: '/admin', required: true })
+          for (const recipient of new Set([i.author, ...i.claims.filter(claim => ['Menunggu', 'Disetujui'].includes(claim.state)).map(claim => claim.actor)])) {
+            if (recipient !== u.id) await addNotice(client, recipient, i.id, 'Serah terima ditahan karena insiden penyimpanan.', null, { required: true })
+          }
+        }
+        await addLog(client, i.id, incident ? 'Petugas melaporkan insiden penyimpanan' : 'Petugas mencatat pemeriksaan fisik barang')
+        await addAudit(client, u, incident ? 'staff_storage_incident' : 'staff_physical_check', 'report', i.id, label, 'success', { outcome })
+        return
+      }
+
       if (action === 'archive') {
         allow(u.role === 'admin')
         check(
-          !i.complaints.length && !hasTransaction(state.items, i) && !i.claims.length && !i.target && (i.type === 'hilang' || i.returned),
+          !i.complaints.length && !hasTransaction(state.items, i) && !i.claims.length && !i.target && !i.handoverHeld && (i.type === 'hilang' || i.returned),
           'Laporan dengan titipan, barang aktif, atau riwayat klaim harus dipertahankan.',
         )
         const reason = field(b.reason, 'alasan moderasi')
@@ -1870,19 +1978,31 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         return
       }
 
+      if (action === 'read-chat') {
+        const claim = i.claims.find(entry => entry.id === b.claim)
+        check(claim, 'Klaim tidak ditemukan.', 404)
+        allow(canReadClaimChat(u, i, claim, state.chatAccessGrants))
+        await client.query(`INSERT INTO claim_reads (claim_id, account_id, read_count) VALUES ($1, $2, $3)
+          ON CONFLICT (claim_id, account_id) DO UPDATE SET read_count = EXCLUDED.read_count`, [claim.id, u.id, claim.messages.length])
+        await markChatNoticesRead(client, u.id, `/chat?klaim=${claim.id}&barang=${i.id}`)
+        return
+      }
+
       check(!i.returned && i.type === 'temuan', 'Transaksi barang sudah ditutup atau jenis laporan tidak sesuai.')
 
       if (action === 'deposit') {
-        allow(u.id === i.custodian && u.role === 'user')
-        check(!i.target && !i.claims.some(c => c.state === 'Disetujui'), 'Penitipan tidak tersedia.')
+        allow(holds && u.role === 'user' && !u.restricted)
+        check(!i.target && !i.handoverHeld && !i.claims.some(c => c.state === 'Disetujui'), 'Penitipan tidak tersedia.')
         const targetAcc = state.accounts.get(b.to)
-        check(targetAcc?.role === 'staff' && targetAcc.active, 'Petugas belum aktif.')
+        check(targetAcc?.role === 'staff' && isAccountActive(targetAcc) && !targetAcc.restricted, 'Petugas belum aktif.')
         check(!i.claims.some(c => c.actor === b.to), 'Pilih petugas lain. Petugas tujuan terlibat sebagai pengaju klaim.')
+        const previous = await client.query('SELECT code_ciphertext FROM deposits WHERE report_id = $1 ORDER BY id DESC LIMIT 1', [i.id])
         await client.query(
-          'INSERT INTO deposits (report_id, sender_id, target_id, code_ciphertext) VALUES ($1, $2, $3, $4)',
-          [i.id, u.id, b.to, encodeCode(digits())],
+          'INSERT INTO deposits (report_id, sender_id, target_id, code_ciphertext, expires_at) VALUES ($1, $2, $3, $4, $5)',
+          [i.id, u.id, b.to, encodeCode(freshCode(decodeCode(previous.rows[0]?.code_ciphertext))), codeDeadline(settings.depositCodeTtlHours)],
         )
         await addLog(client, i.id, 'Penemu mengajukan penitipan')
+        await addNotice(client, b.to, i.id, 'Ada permintaan penitipan baru.', null, { internalPath: '/petugas' })
         return
       }
 
@@ -1893,32 +2013,59 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
           [i.id],
         )
         await addLog(client, i.id, 'Permintaan penitipan dibatalkan sebelum penerimaan')
+        await addNotice(client, i.target, i.id, 'Penemu membatalkan permintaan penitipan.')
+        return
+      }
+
+      if (action === 'reject-deposit') {
+        allow(i.target === u.id && u.role === 'staff')
+        const reason = field(b.reason, 'alasan penolakan penitipan', 500)
+        await client.query(`UPDATE deposits SET state = 'rejected', rejection_reason = $2, resolved_at = now() WHERE id = $1`, [i.depositId, reason])
+        await addLog(client, i.id, 'Petugas menolak penitipan barang')
+        await addNotice(client, i.author, i.id, `Penitipan ditolak petugas. Alasan: ${reason}. Tanggung jawab tetap pada penemu.`, null, { required: true })
+        await addAudit(client, u, 'deposit_rejected', 'report', i.id, reason, 'success', { depositId: i.depositId })
         return
       }
 
       if (action === 'receive') {
         allow(i.target === u.id && u.role === 'staff')
+        check(!codeExpired(i.depositExpiresAt), 'Kode penitipan telah kedaluwarsa. Penemu dapat membatalkan dan membuat penitipan baru.')
         check((i.depositAttempts || 0) < 5, 'Kode terkunci. Penemu dapat membatalkan dan membuat penitipan baru.')
-        await client.query(
-          `UPDATE deposits SET attempts = attempts + 1 WHERE report_id = $1 AND state = 'pending'`,
-          [i.id],
-        )
         if (b.code !== i.deposit) {
+          await client.query('UPDATE deposits SET attempts = attempts + 1 WHERE id = $1', [i.depositId])
           failedAttemptError = Object.assign(new Error('Kode penitipan tidak sesuai.'), { status: 409 })
           return
         }
+        const unit = state.facultyServices.find(service => service.id === (u.serviceUnitId || u.id) && service.active)
+        const storageLoc = b.storage ? field(b.storage, 'lokasi penyimpanan', 160)
+          : unit?.storageLocation || state.serviceMap.get(u.id)?.location || services[u.id]?.location || null
+        const conditionNote = b.conditionNote ? field(b.conditionNote, 'catatan kondisi awal', 500) : null
         await client.query(
           `UPDATE deposits SET state = 'accepted', resolved_at = now() WHERE report_id = $1 AND state = 'pending'`,
           [i.id],
         )
-        const storageLoc = state.serviceMap.get(u.id)?.location || services[u.id]?.location || null
-        await client.query('UPDATE reports SET custodian_id = $2, storage_location = $3 WHERE id = $1', [i.id, u.id, storageLoc])
+        await client.query('UPDATE reports SET custodian_id = $2, storage_location = $3, service_unit_id = $4, physical_check_note = $5 WHERE id = $1',
+          [i.id, u.id, storageLoc, unit?.id || null, conditionNote])
         await addLog(client, i.id, 'Titipan diterima oleh ' + u.name)
         await addNotice(client, i.author, i.id, 'Petugas telah menerima titipan.')
+        await addAudit(client, u, 'deposit_received', 'report', i.id, 'Diterima petugas', 'success', { serviceUnitId: unit?.id })
+        const notified = new Set([i.author, u.id])
+        for (const claim of i.claims.filter(entry => entry.state === 'Menunggu')) {
+          notified.add(claim.actor)
+          await addNotice(client, claim.actor, i.id, `Barang telah dititipkan ke ${u.name}. Verifikasi dilanjutkan oleh petugas.`, null, { internalPath: `/klaim/${i.id}/chat?klaim=${claim.id}` })
+        }
+        for (const chat of state.directChats) {
+          if (chat.itemId !== i.id) continue
+          for (const participant of chat.participants) {
+            if (notified.has(participant)) continue
+            notified.add(participant)
+            await addNotice(client, participant, i.id, `Barang telah dititipkan ke ${u.name}. Hubungi penyimpan saat ini.`)
+          }
+        }
         return
       }
 
-      check(!i.target, 'Tunggu konfirmasi penerimaan titipan.')
+      check(!i.target || action === 'message' || action === 'cancel-claim', 'Tunggu konfirmasi penerimaan titipan.')
 
       if (action === 'claim') {
         allow(personal(u) && !u.restricted && i.author !== u.id && i.custodian !== u.id)
@@ -1927,6 +2074,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         check(!i.claims.some(c => c.actor === u.id || c.pickup), 'Klaim sudah diajukan atau serah terima sedang berlangsung.')
         const evidence = field(b.evidence, 'bukti kepemilikan')
         const attachment = image(b.attachment) || null
+        const linkedLost = await validateClaimLoss(client, u, b.linkedLostId)
         const previous = i.claims.find(c => c.state === 'Disetujui')
         if (previous) {
           await client.query(
@@ -1936,11 +2084,15 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
           await addNotice(client, previous.actor, i.id, 'Klaim ditinjau kembali karena ada bukti pesaing.')
         }
         await client.query(
-          `INSERT INTO claims (id, report_id, claimant_id, evidence, attachment_ref)
-           VALUES ($1, $2, $3, $4, $5)`,
-          [randomUUID(), i.id, u.id, evidence, attachment],
+          `INSERT INTO claims (id, report_id, claimant_id, evidence, attachment_ref, linked_lost_id)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [randomUUID(), i.id, u.id, evidence, attachment, linkedLost],
         )
-        const arbitration = i.claims.length >= 1
+        if (linkedLost) {
+          await client.query('UPDATE reports SET inactive = false, reminded_days = 0 WHERE id = $1', [linkedLost])
+          await addLog(client, linkedLost, 'Laporan kehilangan dikaitkan dengan pengajuan klaim')
+        }
+        const arbitration = i.claims.some(claim => claim.state !== 'Dibatalkan')
         if (arbitration) {
           await client.query('UPDATE reports SET in_arbitration = true WHERE id = $1', [i.id])
           await addNotice(client, 'admin', i.id, 'Bandingkan bukti klaim yang bersaing.')
@@ -1953,18 +2105,29 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const c = i.claims.find(entry => entry.id === b.claim)
       check(c, 'Klaim tidak ditemukan.', 404)
       const mine = u.id === c.actor
-      const holds = u.id === i.custodian
       const mediator = u.role === 'admin' && i.arbitration
 
-      if (action === 'read-chat') {
-        allow(canReadClaimChat(u, i, c, state.chatAccessGrants))
-        await client.query(
-          `INSERT INTO claim_reads (claim_id, account_id, read_count)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (claim_id, account_id) DO UPDATE SET read_count = EXCLUDED.read_count`,
-          [c.id, u.id, c.messages.length],
-        )
-        await markChatNoticesRead(client, u.id, `/chat?klaim=${c.id}&barang=${i.id}`)
+      if (action === 'link-lost') {
+        allow(mine)
+        check(c.state === 'Menunggu' && !c.pickup, 'Hubungan laporan kehilangan hanya dapat diubah sebelum keputusan final.')
+        const lost = await validateClaimLoss(client, u, b.linkedLostId, c.id)
+        if (lost === c.linkedLostId) return
+        await client.query('UPDATE claims SET linked_lost_id = $2, version = version + 1 WHERE id = $1', [c.id, lost])
+        await addLog(client, i.id, lost ? 'Pengaju memperbarui pengaitan laporan kehilangan pada klaim' : 'Pengaju melepas pengaitan laporan kehilangan pada klaim')
+        if (lost) {
+          await client.query('UPDATE reports SET inactive = false, reminded_days = 0 WHERE id = $1', [lost])
+          await addLog(client, lost, 'Laporan kehilangan dikaitkan dengan klaim')
+        }
+        return
+      }
+
+      if (action === 'cancel-claim') {
+        allow(mine)
+        check(c.state === 'Menunggu' && !c.pickup, 'Hanya klaim yang masih menunggu dan belum masuk serah terima yang dapat dibatalkan.')
+        const reason = b.reason ? field(b.reason, 'alasan pembatalan klaim', 500) : 'Dibatalkan oleh pengaju'
+        await client.query("UPDATE claims SET state = 'Dibatalkan', version = version + 1, decision_reason = $2 WHERE id = $1", [c.id, reason])
+        await addLog(client, i.id, 'Pengaju membatalkan pengajuan klaim')
+        await addNotice(client, i.custodian, i.id, 'Pengaju membatalkan klaimnya.')
         return
       }
 
@@ -2105,26 +2268,27 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
       check(c.state === 'Disetujui', 'Hanya klaim yang disetujui dapat masuk ke serah terima.')
       check(!i.handoverHeld, 'Proses serah terima sedang ditahan oleh admin.')
+      check(!i.physicalCheckRequired, 'Selesaikan pemeriksaan fisik sebelum serah terima.')
 
       if (action === 'accept') {
         allow(mine)
         check(!c.waitUntil || Date.now() >= c.waitUntil, 'Masa pengajuan keberatan belum selesai.')
         check(!c.pickup, 'Penerimaan sudah dicatat.')
         await client.query(
-          'INSERT INTO handovers (claim_id, pickup_code_ciphertext, attempts) VALUES ($1, $2, 0)',
-          [c.id, encodeCode(digits())],
+          'INSERT INTO handovers (claim_id, pickup_code_ciphertext, attempts, expires_at) VALUES ($1, $2, 0, $3)',
+          [c.id, encodeCode(digits()), codeDeadline(settings.pickupCodeTtlHours)],
         )
         await addLog(client, i.id, 'Pemilik mengonfirmasi pemeriksaan dan penerimaan fisik')
-        await addNotice(client, i.custodian, i.id, 'Pemilik telah menerima barang.')
+        await addNotice(client, i.custodian, i.id, 'Pemilik mengonfirmasi penerimaan. Masukkan kode untuk menyelesaikan serah terima.', null, { internalPath: `/serah-terima/${i.id}` })
         return
       }
 
       if (action === 'renew') {
         allow(mine)
-        check(c.pickup?.attempts >= 5, 'Kode masih aktif.')
+        check(c.pickup && (c.pickup.attempts >= 5 || codeExpired(c.pickup.expiresAt)), 'Kode masih aktif.')
         await client.query(
-          'UPDATE handovers SET pickup_code_ciphertext = $2, attempts = 0 WHERE claim_id = $1',
-          [c.id, encodeCode(digits())],
+          'UPDATE handovers SET pickup_code_ciphertext = $2, attempts = 0, expires_at = $3 WHERE claim_id = $1',
+          [c.id, encodeCode(freshCode(c.pickup.code)), codeDeadline(settings.pickupCodeTtlHours)],
         )
         return
       }
@@ -2132,8 +2296,9 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       check(action === 'handover', 'Tindakan tidak dikenal.', 400)
       allow(holds && !mine)
       check(c.pickup && c.pickup.attempts < 5, 'Pemilik perlu mengonfirmasi penerimaan atau memperbarui kode.')
-      await client.query('UPDATE handovers SET attempts = attempts + 1 WHERE claim_id = $1', [c.id])
+      check(!codeExpired(c.pickup.expiresAt), 'Kode pengambilan telah kedaluwarsa. Pemilik perlu menerbitkan kode baru.')
       if (c.pickup.code !== b.code) {
+        await client.query('UPDATE handovers SET attempts = attempts + 1 WHERE claim_id = $1', [c.id])
         failedAttemptError = Object.assign(new Error('Kode pengambilan salah.'), { status: 409 })
         return
       }
@@ -2141,10 +2306,14 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       await client.query('UPDATE reports SET returned = true WHERE id = $1', [i.id])
       await addLog(client, i.id, 'Penyimpan mengonfirmasi penyerahan. Barang dikembalikan.')
 
-      const lost = state.items.find(l => l.id === i.linkedLost)
-      if (lost && !lost.archived && !lost.cancelled && !lost.returned && lost.author === c.actor) {
-        await client.query('UPDATE reports SET returned = true, inactive = false WHERE id = $1', [lost.id])
-        await addLog(client, lost.id, 'Barang diterima pelapor melalui serah terima temuan terkait')
+      const linkedLost = c.linkedLostId || i.linkedLost
+      if (linkedLost) {
+        const closedLoss = await client.query(`UPDATE reports SET returned = true, inactive = false WHERE id = $1 AND author_id = $2
+          AND type = 'hilang' AND NOT archived AND NOT cancelled AND NOT returned RETURNING id`, [linkedLost, c.actor])
+        if (closedLoss.rows.length) {
+          await addLog(client, linkedLost, 'Barang diterima pelapor melalui serah terima temuan terkait')
+          await addNotice(client, c.actor, linkedLost, 'Laporan kehilangan selesai karena barang telah dikembalikan.')
+        }
       }
       for (const recipient of new Set([c.actor, i.author, i.custodian])) {
         await addNotice(client, recipient, i.id, 'Serah terima selesai.')
@@ -2160,23 +2329,28 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     check(peerId && peerId !== u.id, 'Akun tujuan chat tidak valid.', 400)
     const text = b.text ? field(b.text, 'pesan', 1000) : ''
     const attachment = image(b.attachment) || null
+    const requestId = b.requestId === undefined ? null : field(b.requestId, 'ID pengiriman', 80)
     check(text || attachment, 'Masukkan pesan atau lampirkan foto.', 400)
 
     return withTransaction(async client => {
-      const peerRes = await client.query('SELECT id, active FROM accounts WHERE id = $1', [peerId])
-      check(peerRes.rows[0]?.active, 'Akun tujuan tidak tersedia.', 404)
+      const peerRes = await client.query('SELECT id, role, active, status FROM accounts WHERE id = $1', [peerId])
+      check(peerRes.rows[0] && personal(peerRes.rows[0]) && isAccountActive(peerRes.rows[0]), 'Akun tujuan tidak tersedia.', 404)
 
       const itemId = b.itemId ? Number(b.itemId) : null
-      check(itemId, 'Pilih laporan barang terkait untuk memulai chat.', 400)
+      check(Number.isInteger(itemId) && itemId > 0 && itemId <= 2147483647, 'Pilih laporan barang terkait untuk memulai chat.', 400)
       const itemRes = await client.query(
-        'SELECT id, name, type, author_id, custodian_id, archived, cancelled, returned, inactive FROM reports WHERE id = $1',
+        'SELECT id, name, type, author_id, custodian_id, service_unit_id, hidden_from_public, archived, cancelled, returned, inactive FROM reports WHERE id = $1 FOR UPDATE',
         [itemId],
       )
       const rep = itemRes.rows[0]
       check(rep && !rep.archived && !rep.cancelled, 'Pilih laporan barang terkait untuk memulai chat.', 400)
       check(!rep.returned && !rep.inactive, 'Laporan ini sudah selesai atau diarsipkan. Riwayat percakapan hanya dapat dibaca.', 400)
-      if (rep.type === 'temuan' && u.id !== rep.custodian_id) {
-        check(peerId === rep.custodian_id, 'Tanggung jawab barang berada pada penyimpan saat ini. Hubungi penyimpan atau petugas yang berwenang.')
+      const claims = await client.query('SELECT claimant_id AS actor FROM claims WHERE report_id = $1', [itemId])
+      const contactItem = { ...rep, author: rep.author_id, custodian: rep.custodian_id, serviceUnitId: rep.service_unit_id, claims: claims.rows }
+      const holder = isItemCustodian(u, contactItem)
+      check(!rep.hidden_from_public || holder || rep.author_id === u.id || claims.rows.some(claim => claim.actor === u.id), 'Laporan tidak tersedia.', 404)
+      if (rep.type === 'temuan' && !holder) {
+        check(peerId === reportContactId(u, contactItem), 'Hubungi penyimpan barang saat ini.')
       }
 
       const [participantA, participantB] = u.id < peerId ? [u.id, peerId] : [peerId, u.id]
@@ -2187,7 +2361,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       )
       let chatId
       if (chatRes.rowCount === 0) {
-        const peerAuthorized = rep.type === 'hilang' ? rep.author_id === peerId : rep.custodian_id === peerId
+        const peerAuthorized = reportContactId(u, contactItem) === peerId
         check(peerAuthorized, 'Chat hanya dapat dimulai ke pelapor atau penyimpan laporan aktif.')
         chatId = randomUUID()
         await client.query(
@@ -2198,12 +2372,16 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
         chatId = chatRes.rows[0].id
       }
 
+      if (requestId) {
+        const { rows: [previous] } = await client.query('SELECT id, sent_at FROM direct_messages WHERE chat_id = $1 AND sender_id = $2 AND request_id = $3', [chatId, u.id, requestId])
+        if (previous) return { id: previous.id, chatId, time: formatWib(previous.sent_at) }
+      }
       const msgId = randomUUID()
       const msgRes = await client.query(
-        `INSERT INTO direct_messages (id, chat_id, sender_id, message, attachment_ref)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO direct_messages (id, chat_id, sender_id, message, attachment_ref, request_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING sent_at`,
-        [msgId, chatId, u.id, text, attachment],
+        [msgId, chatId, u.id, text, attachment, requestId],
       )
       const countRes = await client.query('SELECT count(*)::int AS total FROM direct_messages WHERE chat_id = $1', [chatId])
       const readCol = u.id === participantA ? 'last_read_a' : 'last_read_b'
@@ -2264,7 +2442,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     const msgId = Number(messageId)
     check(Number.isInteger(reportId) && Number.isInteger(msgId), 'Gambar tidak tersedia untuk akun ini.', 404)
     const res = await pool.query(
-      `SELECT r.custodian_id, r.in_arbitration, r.archived, r.cancelled,
+      `SELECT r.custodian_id, r.service_unit_id, r.in_arbitration, r.archived, r.cancelled,
               c.claimant_id, c.appeal_reason, c.reminder_hours, m.image_bytes, m.image_type
        FROM claim_messages m
        JOIN claims c ON c.id = m.claim_id
@@ -2287,9 +2465,12 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     const openComplaints = row && u?.role === 'admin'
       ? (await pool.query(`SELECT 1 FROM complaints WHERE report_id = $1 AND (resolution IS NULL OR resolution = '') LIMIT 1`, [reportId])).rowCount > 0
       : false
+    const claimants = row && u?.role === 'staff' && u.serviceUnitId && row.service_unit_id === u.serviceUnitId
+      ? (await pool.query('SELECT claimant_id AS actor FROM claims WHERE report_id = $1', [reportId])).rows : []
     const allowed = Boolean(row && !row.archived && !row.cancelled && canReadClaimChat(
       u,
-      { id: reportId, custodian: row.custodian_id, arbitration: row.in_arbitration, complaints: openComplaints ? [{ status: 'OPEN' }] : [] },
+      { id: reportId, custodian: row.custodian_id, serviceUnitId: row.service_unit_id, claims: claimants,
+        arbitration: row.in_arbitration, complaints: openComplaints ? [{ status: 'OPEN' }] : [] },
       { id: claimId, actor: row.claimant_id, appeal: row.appeal_reason, reminder: row.reminder_hours },
       grants,
     ))
@@ -2304,7 +2485,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     const reportId = Number(id)
     check(Number.isInteger(reportId) && reportId > 0 && reportId <= 2147483647, 'Foto laporan tidak tersedia.', 404)
     const { rows } = await db.query(
-      `SELECT id, author_id, photo_ref, photo_revision, photo_review_required, moderated_photo
+      `SELECT id, author_id, photo_ref, photo_revision, photo_review_required, moderated_photo, hidden_from_public
        FROM reports WHERE id = $1 AND NOT archived AND NOT cancelled${lock ? ' FOR UPDATE' : ''}`,
       [reportId],
     )
@@ -2314,6 +2495,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
 
   async function reportPhoto(id) {
     const report = await reportForPhoto(pool, id)
+    check(!report.hidden_from_public, 'Foto laporan tidak tersedia.', 404)
     if (report.moderated_photo) return Buffer.from(report.moderated_photo)
     check(!report.photo_review_required, 'Foto publik sedang menunggu moderasi.', 404)
     return photoBytes(report.photo_ref)
@@ -2677,16 +2859,17 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       if (u.role === 'admin') {
         const partyId = field(b.partyId, 'pihak penerima', 80)
         check(isParticipant(partyId), 'Pihak penerima tidak terkait dengan laporan/kasus ini.', 403)
+        const claimMatch = item.claims.find(cl => cl.actor === partyId)
+        check(!b.claimId || b.claimId === claimMatch?.id, 'Berkas klaim tidak sesuai dengan laporan dan penerima pesan.', 400)
         const kind = ['admin_request', 'admin_message', 'internal_note'].includes(b.kind) ? b.kind : 'admin_message'
         const deadlineHours = kind === 'admin_request' && b.deadlineHours ? Math.max(1, Math.min(168, Number(b.deadlineHours) || 24)) : null
         const deadlineAt = deadlineHours ? new Date(Date.now() + deadlineHours * 3_600_000) : null
-        const claimMatch = item.claims.find(cl => cl.actor === partyId)
         const msgId = randomUUID()
         const reqStatus = kind === 'admin_request' ? 'WAITING' : null
         await client.query(
           `INSERT INTO case_messages (id, report_id, party_id, claim_id, sender_id, sender_role, sender_name, kind, message, attachment_ref, deadline_at, request_status, read_by_admin, read_by_user)
            VALUES ($1,$2,$3,$4,$5,'admin',$6,$7,$8,$9,$10,$11,true,$12)`,
-          [msgId, item.id, partyId, b.claimId || claimMatch?.id || null, u.id, u.name, kind, text, attachment, deadlineAt, reqStatus, kind === 'internal_note'],
+          [msgId, item.id, partyId, claimMatch?.id || null, u.id, u.name, kind, text, attachment, deadlineAt, reqStatus, kind === 'internal_note'],
         )
         if (kind !== 'internal_note') {
           const noticeText = kind === 'admin_request'
@@ -2710,6 +2893,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
       const openReq = b.replyToId
         ? state.caseMessages.find(m => m.id === b.replyToId && m.reportId === item.id && m.partyId === u.id && m.kind === 'admin_request')
         : [...state.caseMessages].reverse().find(m => m.reportId === item.id && m.partyId === u.id && m.kind === 'admin_request' && m.requestStatus === 'WAITING')
+      check(!b.replyToId || openReq, 'Permintaan keterangan tidak tersedia untuk akun ini.', 404)
 
       const claimMatch = item.claims.find(cl => cl.actor === u.id)
       const msgId = randomUUID()
@@ -2731,13 +2915,15 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     const id = Number(reportId)
     const nextStatus = field(b.status, 'status permintaan', 20).toUpperCase()
     check(['REVIEWED', 'CANCELLED', 'WAITING'].includes(nextStatus), 'Status permintaan tidak valid.', 400)
-    const res = await pool.query(
-      `UPDATE case_messages SET request_status = $3 WHERE id = $1 AND report_id = $2 AND kind = 'admin_request' RETURNING id, party_id`,
-      [messageId, id, nextStatus],
-    )
-    check(res.rowCount > 0, 'Permintaan keterangan tidak ditemukan.', 404)
-    await addAudit(pool, u, 'case_request_status', 'report', id, `Status permintaan diubah menjadi ${nextStatus}`, 'success', { messageId, partyId: res.rows[0].party_id })
-    return { id: messageId, requestStatus: nextStatus }
+    return withTransaction(async client => {
+      const { rows: [request] } = await client.query(
+        `UPDATE case_messages SET request_status = $3 WHERE id::text = $1 AND report_id = $2 AND kind = 'admin_request' RETURNING id, party_id`,
+        [messageId, id, nextStatus],
+      )
+      check(request, 'Permintaan keterangan tidak ditemukan.', 404)
+      await addAudit(client, u, 'case_request_status', 'report', id, `Status permintaan diubah menjadi ${nextStatus}`, 'success', { messageId, partyId: request.party_id })
+      return { id: messageId, requestStatus: nextStatus }
+    })
   }
 
   async function readCaseMessages(u, reportId, b = {}) {
@@ -2763,7 +2949,9 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     const { rows } = await pool.query('SELECT id, author_id, type FROM reports WHERE id = $1', [lid])
     check(rows.length && rows[0].type === 'hilang', 'Laporan kehilangan tidak ditemukan.', 404)
     check(rows[0].author_id === u.id, 'Hanya pelapor kehilangan yang dapat mengabaikan rekomendasi.', 403)
-    dismissedMatches.add(matchKey(lid, fid))
+    const found = await pool.query("SELECT 1 FROM reports WHERE id = $1 AND type = 'temuan' AND NOT archived AND NOT cancelled AND NOT returned AND NOT hidden_from_public", [fid])
+    check(found.rows.length, 'Laporan temuan tidak tersedia.', 404)
+    await pool.query('INSERT INTO dismissed_report_matches (lost_id, found_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [lid, fid])
     return { dismissed: true, lostId: lid, foundId: fid }
   }
 
@@ -2775,7 +2963,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     const { rows } = await pool.query('SELECT id, author_id, type FROM reports WHERE id = $1', [lid])
     check(rows.length && rows[0].type === 'hilang', 'Laporan kehilangan tidak ditemukan.', 404)
     check(rows[0].author_id === u.id, 'Hanya pelapor kehilangan yang dapat memulihkan rekomendasi.', 403)
-    dismissedMatches.delete(matchKey(lid, fid))
+    await pool.query('DELETE FROM dismissed_report_matches WHERE lost_id = $1 AND found_id = $2', [lid, fid])
     return { dismissed: false, lostId: lid, foundId: fid }
   }
 

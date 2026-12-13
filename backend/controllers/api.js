@@ -13,7 +13,7 @@ function sendJpeg(res, bytes) {
 export function createPublicControllers(store) {
   return {
     async state(req, res) {
-      res.json(await store.snapshot(req.actor))
+      res.json(await store.snapshot(req.rawActor))
     },
     async search(req, res) {
       res.json({ ids: await store.search(req.actor, req.query) })
@@ -76,7 +76,7 @@ export function createPrivateControllers(store) {
       res.json(await store.completeProfile(req.actor, req.body || {}))
     },
     async resubmitRegistration(req, res) {
-      res.json(await store.resubmitRegistration(req.actor, req.body || {}))
+      res.json(await store.resubmitRegistration(req.rawActor, req.body || {}))
     },
     async updateSafeProfile(req, res) {
       res.json(await store.updateSafeProfile(req.actor, req.body || {}))
@@ -103,7 +103,7 @@ export function createPrivateControllers(store) {
       res.json(await store.updateNotificationPreferences(req.actor, req.body || {}))
     },
     async markNotificationsRead(req, res) {
-      await store.markNotificationsRead(req.actor, req.body || {})
+      await store.markNotificationsRead(req.rawActor, req.body || {})
       res.sendStatus(204)
     },
     async create(req, res) {

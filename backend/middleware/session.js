@@ -17,3 +17,8 @@ export function requireActor(req, res, next) {
   }
   res.status(401).json({ error: 'Masuk kembali untuk melanjutkan.' })
 }
+
+export function requireSession(req, res, next) {
+  if (req.rawActor) return next()
+  res.status(401).json({ error: 'Masuk kembali untuk melanjutkan.' })
+}

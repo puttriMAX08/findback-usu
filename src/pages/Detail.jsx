@@ -148,7 +148,7 @@ export default function Detail({ items, matches = [], dismissedMatches = [], dis
                 {!role && it.type === 'temuan' && !it.returned && !it.cancelled && !it.claimsRestricted && !it.handoverHeld && <Link className="btn" to={'/masuk?next=' + encodeURIComponent('/klaim/' + id)}>Masuk untuk klaim</Link>}
                 {caps.canReportFoundForLost && <Link className="btn alt" to={'/lapor/temuan?hilang=' + id}>Saya menemukan barang ini</Link>}
                 {!role && it.type === 'hilang' && !it.inArchive && <Link className="btn alt" to={'/masuk?next=' + encodeURIComponent('/lapor/temuan?hilang=' + id)}>Masuk jika menemukan barang ini</Link>}
-                {caps.canContactReporter && <Link className="btn alt" to={'/chat?akun=' + encodeURIComponent(it.contactPeer.id) + '&barang=' + id}>{it.type === 'hilang' ? 'Hubungi Pelapor' : (it.holder === 'petugas' ? 'Hubungi Petugas' : 'Hubungi Penemu')} ({it.contactPeer.name})</Link>}
+                {caps.canContactReporter && <Link className="btn alt" to={'/chat?akun=' + encodeURIComponent(it.contactPeer.id) + '&barang=' + id}>{{ pelapor: 'Hubungi Pelapor', petugas: 'Hubungi Petugas', penemu: 'Hubungi Penemu' }[it.contactPeer.relationship]} ({it.contactPeer.name})</Link>}
                 {caps.canReceiveDeposit && <Link className="btn" to="/petugas">Konfirmasi titipan</Link>}
               </NextActionPanel>
 
@@ -157,6 +157,8 @@ export default function Detail({ items, matches = [], dismissedMatches = [], dis
               {role === 'staff' && it.holds && !it.inArchive && <StorageLocationForm key={it.id} id={it.id} locations={catalog.storageLocations} act={act} />}
 
               {it.deposit && <div><p style={{ margin: '0 0 6px' }}>Tunjukkan kode penitipan ini saat menyerahkan barang.</p><div className="code">{it.deposit}</div></div>}
+              {it.depositExpired && <p className="note">Kode penitipan kedaluwarsa. Batalkan permintaan untuk membuat kode baru.</p>}
+              {!it.depositExpired && it.depositLocked && <p className="note">Kode penitipan terkunci. Batalkan permintaan untuk membuat kode baru.</p>}
               {it.secret && <details><summary>Ciri khusus untuk verifikasi</summary><p>{it.secret}</p></details>}
 
               {caps.canMarkStillLost && (

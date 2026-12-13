@@ -1,9 +1,11 @@
 import { Router } from 'express'
 import { createPrivateControllers, createPublicControllers } from '../controllers/api.js'
+import { requireSession } from '../middleware/session.js'
 
 export function createPublicRoutes(store) {
   const routes = Router()
   const controller = createPublicControllers(store)
+  const sessionController = createPrivateControllers(store)
   routes.get('/state', controller.state)
   routes.get('/items', controller.search)
   routes.get('/items/:id/photo', controller.reportPhoto)
@@ -17,16 +19,17 @@ export function createPublicRoutes(store) {
   routes.post('/dev/wa-outbox/:id/deliver', controller.devWaOutboxDeliver)
   routes.post('/dev/wa-outbox/:id/retry', controller.devWaOutboxRetry)
   routes.post('/sessions/:mode', controller.session)
+  routes.delete('/session', requireSession, sessionController.logout)
+  routes.post('/profile/resubmit', requireSession, sessionController.resubmitRegistration)
+  routes.post('/notifications/read', requireSession, sessionController.markNotificationsRead)
   return routes
 }
 
 export function createPrivateRoutes(store) {
   const routes = Router()
   const controller = createPrivateControllers(store)
-  routes.delete('/session', controller.logout)
   routes.delete('/sessions', controller.logoutAll)
   routes.post('/profile/complete', controller.completeProfile)
-  routes.post('/profile/resubmit', controller.resubmitRegistration)
   routes.post('/profile/update', controller.updateSafeProfile)
   routes.post('/profile/change-password', controller.changePassword)
   routes.post('/profile/change-requests', controller.submitDataChangeRequest)
@@ -35,7 +38,6 @@ export function createPrivateRoutes(store) {
   routes.post('/profile/whatsapp/request', controller.requestWhatsappChange)
   routes.post('/profile/whatsapp/verify', controller.verifyWhatsappChange)
   routes.post('/profile/notification-preferences', controller.updateNotificationPreferences)
-  routes.post('/notifications/read', controller.markNotificationsRead)
   routes.post('/items', controller.create)
   routes.get('/items/:id/claims/:claim/messages/:message/image', controller.messageImage)
   routes.post('/items/:id/:action', controller.act)

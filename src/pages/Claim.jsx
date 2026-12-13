@@ -222,7 +222,7 @@ export function Chat({ role, items, caseThreads = [], act, sendClaimMessage, gra
       <ClaimConversation key={claim.id} item={item} claim={claim} closed={closed} send={sendClaimMessage}/>
     )}
 
-    {!closed && item.reviewer && claim.state === 'Menunggu' && <section><h2>Keputusan verifikasi</h2>
+    {!closed && item.capabilities?.canReviewClaim && claim.state === 'Menunggu' && <section><h2>Keputusan verifikasi</h2>
       <label>Alasan berdasarkan bukti<textarea value={reason} onChange={e => setReason(e.target.value)} maxLength={1000}/></label>
       <div className="row"><button className="btn" disabled={!reason.trim()} onClick={() => decide('approve')}>Setujui klaim</button><button className="btn alt" disabled={!reason.trim()} onClick={() => decide('reject')}>Tolak klaim</button></div></section>}
     {!closed && isAdmin && claim.state === 'Disetujui' && <section><h2>Pembatalan persetujuan (sebelum serah terima)</h2>

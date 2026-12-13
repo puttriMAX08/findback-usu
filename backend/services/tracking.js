@@ -210,7 +210,7 @@ export function buildCapabilities(item, { items = [], user, isAdmin = false, hol
     canCancelReport: editMode === 'full',
     canSubmitClaim: Boolean(
       personal(user) && !user?.restricted && !item.cancelled && !item.claimsRestricted &&
-      !item.handoverHeld && !mine && !holds && !item.target && !item.returned &&
+      !item.handoverHeld && !mine && item.custodian !== me && !item.target && !item.returned &&
       item.type === 'temuan' && !(item.claims || []).some(c => c.actor === me || c.pickup),
     ),
     canContactReporter: Boolean(contactPeer && !archivedOrDone && !item.cancelled),
@@ -218,16 +218,16 @@ export function buildCapabilities(item, { items = [], user, isAdmin = false, hol
       item.type === 'hilang' && !archivedOrDone && !mine && personal(user) && !user?.restricted,
     ),
     canRequestDeposit: Boolean(
-      holds && user?.role === 'user' && !item.target && !item.returned &&
+      holds && user?.role === 'user' && !user.restricted && !item.target && !item.returned &&
       !item.handoverHeld && !(item.claims || []).some(c => c.state === 'Disetujui'),
     ),
-    canCancelDeposit: Boolean(mine && item.deposit && !item.returned),
+    canCancelDeposit: Boolean(holds && item.target && !item.returned),
     canReceiveDeposit: Boolean(me && item.target === me && !item.returned),
     canReviewClaim: Boolean(
-      !item.returned && reviewer && (item.claims || []).some(c => c.state === 'Menunggu'),
+      !item.returned && !item.target && reviewer && (item.claims || []).some(c => c.state === 'Menunggu'),
     ),
     canPerformHandover: Boolean(
-      !item.returned && !item.handoverHeld && !inAppealWindow && canHandoverActor,
+      !item.returned && !item.handoverHeld && !item.physicalCheckRequired && !inAppealWindow && canHandoverActor,
     ),
     canSubmitReturnComplaint: canSubmitReturnComplaint(item, user),
     canCloseAsSelfFound: Boolean(
@@ -250,7 +250,7 @@ export function buildClaimTracking(item, claim, now = Date.now()) {
   const isRejected = claim.state === 'Ditolak'
   const isCancelled = claim.state === 'Dibatalkan'
   const inAppealWindow = Boolean(isApproved && claim.waitUntil && claim.waitUntil > now)
-  const inDispute = Boolean(item.handoverHeld || claim.appeal)
+  const inDispute = Boolean(item.handoverHeld || (claim.appeal && claim.state === 'Menunggu'))
   const inMediation = Boolean(item.arbitration && claim.state === 'Menunggu')
   const awaitingCustodianConfirm = Boolean(isApproved && claim.pickup && !closed)
 
@@ -261,7 +261,7 @@ export function buildClaimTracking(item, claim, now = Date.now()) {
     claimStatus = { code: 'cancelled', label: 'Dibatalkan', tone: 'neutral' }
   } else if (isRejected) {
     claimStatus = { code: 'rejected', label: 'Ditolak', tone: 'danger' }
-  } else if (claim.appeal) {
+  } else if (claim.appeal && claim.state === 'Menunggu') {
     claimStatus = { code: 'appeal_review', label: 'Dalam peninjauan keberatan', tone: 'warning' }
   } else if (item.handoverHeld) {
     claimStatus = { code: 'held', label: 'Dalam sengketa / ditahan', tone: 'danger' }
@@ -438,7 +438,7 @@ export function buildReportTracking(item, { items = [], accounts, unitInfo, user
     // BARANG TEMUAN
     const approvedClaim = item.claims.find(c => c.state === 'Disetujui')
     const pendingClaims = item.claims.filter(c => c.state === 'Menunggu')
-    const hasAppeal = item.claims.some(c => c.appeal)
+    const hasAppeal = item.claims.some(c => c.appeal && c.state === 'Menunggu')
     const inAppealWindow = Boolean(approvedClaim && approvedClaim.waitUntil && approvedClaim.waitUntil > now)
     const awaitingConfirm = Boolean(approvedClaim && approvedClaim.pickup && !item.returned)
 

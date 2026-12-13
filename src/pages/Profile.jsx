@@ -71,7 +71,8 @@ export function Profile({
   async function handleChangePassword(event) {
     event.preventDefault()
     if (busy) return
-    const fd = new FormData(event.currentTarget)
+    const form = event.currentTarget
+    const fd = new FormData(form)
     setBusy(true)
     try {
       const res = await changePassword({
@@ -82,7 +83,7 @@ export function Profile({
       })
       if (res?.message) {
         setFeedback(res.message)
-        event.currentTarget.reset()
+        form.reset()
       }
     } finally { setBusy(false) }
   }
@@ -90,7 +91,8 @@ export function Profile({
   async function handleChangeRequest(event) {
     event.preventDefault()
     if (busy) return
-    const fd = new FormData(event.currentTarget)
+    const form = event.currentTarget
+    const fd = new FormData(form)
     setBusy(true)
     try {
       const res = await submitDataChangeRequest({
@@ -100,7 +102,7 @@ export function Profile({
       })
       if (res?.message) {
         setFeedback(res.message)
-        event.currentTarget.reset()
+        form.reset()
       }
     } finally { setBusy(false) }
   }
@@ -111,8 +113,7 @@ export function Profile({
     const fields = Object.fromEntries(new FormData(event.currentTarget))
     setBusy(true)
     try {
-      await completeProfile(fields)
-      setFeedback('Profil identitas berhasil dilengkapi.')
+      if (await completeProfile(fields)) setFeedback('Profil identitas berhasil dilengkapi.')
     } finally { setBusy(false) }
   }
 
@@ -120,8 +121,7 @@ export function Profile({
     if (busy) return
     setBusy(true)
     try {
-      await logoutAll()
-      navigate('/masuk')
+      if (await logoutAll()) navigate('/masuk')
     } finally { setBusy(false) }
   }
 

@@ -13,6 +13,7 @@ const args = new Set(process.argv.slice(2))
 const withSeed = args.has('--seed')
 const files = [
   '001_initial.sql',
+  ...(withSeed ? ['002_seed.sql'] : []),
   '003_direct_chats.sql',
   '004_claim_message_images.sql',
   '005_m1a_registration_otp.sql',
@@ -22,7 +23,8 @@ const files = [
   '008_admin_governance.sql',
   '008_direct_chats_per_item.sql',
   '009_case_communications.sql',
-  ...(withSeed ? ['002_seed.sql'] : []),
+  '010_custody_transactions.sql',
+  '011_persist_workflow_requests.sql',
 ]
 
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL })

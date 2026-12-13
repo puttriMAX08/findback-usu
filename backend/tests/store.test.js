@@ -488,6 +488,8 @@ test('pelapor dapat mengoreksi data laporan dan perubahan disimpan secara atomik
 
 test('penitipan dan verifikasi membatasi edit, persetujuan dan pengembalian menguncinya',()=>{
   const {db,finder,owner,staff,item}=setup()
+  db.act(owner,3,'claim',{evidence:'Tanda khusus pemilik'})
+  const claim=item(finder).claims[0]
   db.act(finder,3,'deposit',{to:'satpam'})
   const pending=item(finder)
   assert.equal(pending.editMode,'limited')
@@ -495,14 +497,12 @@ test('penitipan dan verifikasi membatasi edit, persetujuan dan pengembalian meng
   assert.throws(()=>db.act(finder,3,'cancel-report',{}),{status:409})
   db.act(finder,3,'edit-report',{version:0,loc:'Parkir B'})
   assert.equal(item(finder).deposit,pending.deposit)
+  assert.ok(db.snapshot(owner).notices.some(n=>n.item===3 && n.text.includes('memperbarui')))
 
   db.act(staff,3,'receive',{code:pending.deposit})
   assert.throws(()=>db.act(finder,3,'cancel-report',{}),{status:409})
-  db.act(owner,3,'claim',{evidence:'Tanda khusus pemilik'})
-  const claim=item(staff).claims[0]
-  db.act(finder,3,'edit-report',{version:1,desc:'Koreksi deskripsi publik'})
-  assert.match(item(staff).log.at(-1),/memperbarui laporan \(deskripsi publik\)/)
-  assert.ok(db.snapshot(owner).notices.some(n=>n.item===3 && n.text.includes('memperbarui')))
+  assert.equal(item(finder).editMode,null)
+  assert.throws(()=>db.act(finder,3,'edit-report',{version:1,desc:'Koreksi deskripsi publik'}),{status:409})
   assert.throws(()=>db.act(staff,3,'approve',{claim:claim.id,reason:'Sesuai',version:claim.version}),{status:409})
   db.act(staff,3,'approve',{claim:claim.id,reason:'Sesuai',version:claim.version+1})
   assert.equal(item(finder).editMode,null)

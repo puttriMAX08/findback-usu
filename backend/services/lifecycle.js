@@ -27,6 +27,14 @@ export function isItemCustodian(u, item) {
   return false
 }
 
+export function reportContactId(actor, item) {
+  if (!personal(actor) || actor.restricted || item.archived || inArchive(item)) return null
+  const recipient = item.type === 'temuan' && !isItemCustodian(actor, item) ? item.custodian : item.author
+  return recipient && recipient !== actor.id ? recipient : null
+}
+
+export const codeExpired = (expiresAt, now = Date.now()) => Boolean(expiresAt && expiresAt <= now)
+
 // CBAC (Case-Based Access Control):
 // - Pihak terlibat langsung (pengaju klaim atau penyimpan barang) selalu berhak membaca chat klaim.
 // - Admin TIDAK otomatis bisa membaca chat! Admin wajib memiliki chatAccessGrant aktif,

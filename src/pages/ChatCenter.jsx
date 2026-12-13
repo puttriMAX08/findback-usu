@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { CatIcon, Need, roles } from '../components/Layout'
 import { request } from '../config/api'
+import { prepareJpeg } from '../components/PhotoInput'
 import {
   chatImageType, chatImageMaxBytes, chatImageSizeError,
   chatImageFormatError, chatImageUploadError,
@@ -13,11 +14,12 @@ import {
 
 const acceptedImages = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
 
-async function readImageFile(file) {
+async function readImageFile(file, kind) {
   if (file.size > chatImageMaxBytes) throw new Error(chatImageSizeError)
   const type = file.type || acceptedImages[file.name.split('.').pop().toLowerCase()]
   const header = await file.slice(0, 24).arrayBuffer().catch(() => { throw new Error(chatImageUploadError) })
   if (!type || chatImageType(new Uint8Array(header)) !== type) throw new Error(chatImageFormatError)
+  if (kind !== 'claim') return { name: file.name, dataUrl: await prepareJpeg(file) }
   const dataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result)
@@ -319,7 +321,7 @@ export default function ChatCenter({
     setReadingImg(true)
     setSendError('')
     try {
-      const read = await readImageFile(file)
+      const read = await readImageFile(file, activeThread?.kind)
       setAttachment(read)
       requestIdRef.current = null
     } catch (err) {

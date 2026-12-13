@@ -77,6 +77,7 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
     const code = String(fd.get('code') || '').trim()
     const storage = String(fd.get('storage') || '').trim()
     const conditionNote = String(fd.get('conditionNote') || '').trim()
+    setFeedback('')
     setBusy(true)
     try {
       const ok = await act(item.id, 'receive', { code, storage: storage || undefined, conditionNote: conditionNote || undefined })
@@ -87,6 +88,7 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
   async function handleRejectDeposit(item) {
     const reason = window.prompt(`Alasan penolakan penitipan "${item.name}" (wajib):`)
     if (!reason || !reason.trim() || busy) return
+    setFeedback('')
     setBusy(true)
     try {
       const ok = await act(item.id, 'reject-deposit', { reason: reason.trim() })
@@ -97,13 +99,14 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
   async function handlePhysicalCheck(event, item) {
     event.preventDefault()
     if (busy) return
+    setFeedback('')
     setBusy(true)
     try {
       const ok = await act(item.id, 'staff-physical-check', { outcome: checkOutcome, note: checkNote.trim() || undefined })
       if (ok) {
         setCheckTargetId(null)
         setCheckNote('')
-        setFeedback(`Pemeriksaan fisik untuk "${item.name}" berhasil dicatat.`)
+        setFeedback('Pemeriksaan fisik berhasil dicatat')
       }
     } finally { setBusy(false) }
   }
@@ -111,6 +114,7 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
   async function handleStorageUpdate(event, item) {
     event.preventDefault()
     if (!storageLoc.trim() || busy) return
+    setFeedback('')
     setBusy(true)
     try {
       const ok = await act(item.id, 'storage', { location: storageLoc.trim() })
@@ -281,6 +285,8 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
                   </div>
                 </div>
                 <form className="stf-receive-form" onSubmit={e => handleReceive(e, item)}>
+                  {item.depositExpired && <p className="note">Kode penitipan kedaluwarsa. Penemu perlu membuat permintaan baru.</p>}
+                  {!item.depositExpired && item.depositLocked && <p className="note">Kode penitipan terkunci. Penemu perlu membuat permintaan baru.</p>}
                   <input
                     name="code"
                     className="msg-compose-input"
@@ -302,7 +308,7 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
                     placeholder="Kondisi fisik awal (opsional)"
                   />
                   <div className="row" style={{ gap: 6 }}>
-                    <button className="msg-action-btn is-primary" disabled={busy}>Terima Titipan</button>
+                    <button className="msg-action-btn is-primary" disabled={busy || item.depositExpired || item.depositLocked}>Terima Titipan</button>
                     <button type="button" className="msg-action-btn" disabled={busy} onClick={() => handleRejectDeposit(item)}>Tolak</button>
                   </div>
                 </form>

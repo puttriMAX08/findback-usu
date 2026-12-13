@@ -1,4 +1,4 @@
-import { services, personal, inArchive, matching, matchTier, hasTransaction, canReadClaimChat, hasActiveChatGrant, isItemCustodian } from './lifecycle.js'
+import { services, personal, inArchive, matching, matchTier, hasTransaction, canReadClaimChat, hasActiveChatGrant, isItemCustodian, reportContactId, codeExpired } from './lifecycle.js'
 import { publicUser, selfUser } from './accounts.js'
 import { CATS } from '../config/categories.js'
 import { dateLabel, reportToday, futureReportDateError } from '../utils/reportDate.js'
@@ -77,9 +77,11 @@ export function createReportQueries({
 
   function editMode(i, u) {
     if (!personal(u) || i.author !== u.id || i.cancelled || i.returned) return null
-    const related = i.type === 'hilang' ? items.filter(found => found.linkedLost === i.id && !found.archived && !inArchive(found)) : []
+    if (i.type === 'temuan' && i.custodian !== i.author) return null
+    const related = i.type === 'hilang' ? items.filter(found => !found.archived && !inArchive(found) &&
+      (found.linkedLost === i.id || found.claims.some(claim => claim.linkedLostId === i.id))) : []
     if ([i, ...related].some(item => item.claims.some(c => c.state === 'Disetujui'))) return null
-    if (i.target || i.claims.length || (i.custodian && i.custodian !== i.author) || hasTransaction(related, i)) return 'limited'
+    if (i.target || i.claims.length || hasTransaction(related, i)) return 'limited'
     return 'full'
   }
 
@@ -94,22 +96,29 @@ export function createReportQueries({
     const { id, type, name, cat, color, loc, date, desc, log, linkedLost } = i
     const hasPhoto = Boolean(i.photo)
     const moderated = Boolean(i.hasModeratedPhoto || i.moderatedPhoto)
-    const photo = hasPhoto && !i.cancelled && (!i.photoReviewRequired || moderated)
+    const photo = hasPhoto && !i.cancelled && !i.hiddenFromPublic && (!i.photoReviewRequired || moderated)
       ? `/api/items/${id}/photo?v=${i.photoRevision || 0}` : undefined
     const related = type === 'hilang' ? items.filter(f => f.linkedLost === id && canSeeReport(f, u)).map(f => ({ id: f.id, name: f.name })) : []
     const linked = items.find(l => l.id === linkedLost)
     const mode = editMode(i, u)
-    const contactAccount = u && !i.cancelled && !isAdmin
-      ? (i.custodian && i.custodian !== u.id ? accounts.get(i.custodian) : (i.author !== u.id ? accounts.get(i.author) : null))
-      : null
-    const contactPeer = contactAccount?.active ? publicUser(contactAccount) : null
+    const contactAccount = accounts.get(reportContactId(u, i))
+    const contactPeer = contactAccount && isAccountActive(contactAccount) ? {
+      ...publicUser(contactAccount), relationship: i.type === 'hilang' ? 'pelapor'
+        : holds ? 'penemu' : contactAccount.role === 'staff' ? 'petugas' : 'penemu',
+    } : null
     const unitInfo = serviceById.get(i.serviceUnitId || i.target || i.custodian) || services[i.target || i.custodian]
     const now = Date.now()
+    const depositExpired = codeExpired(i.depositExpiresAt, now)
+    const depositLocked = i.depositAttempts >= 5
     const tracking = buildReportTracking(i, { items, accounts, unitInfo, user: u, isAdmin, holds, reviewer, now })
     const capabilities = buildCapabilities(i, { items, user: u, isAdmin, holds, reviewer, editMode: mode, contactPeer, now })
+    const canSeeStorage = holds || mediator || isAdmin || Boolean(me && i.claims.some(c => c.actor === me && c.state === 'Disetujui'))
+    if (tracking.custody && !canSeeStorage) tracking.custody.storageLocation = null
+    const visibleLogIds = new Set(tracking.timeline.map(entry => entry.id))
 
     return {
-      id, type, name, cat, color, loc, date, dateLabel: dateLabel(date, today), desc, log, tracking,
+      id, type, name, cat, color, loc, date, dateLabel: dateLabel(date, today), desc,
+      log: isAdmin ? log : log.filter((_, index) => visibleLogIds.has(`log-${index}`)), tracking,
       resolution: tracking.resolution,
       capabilities,
       linkedLost: linked && canSeeReport(linked, u) ? linkedLost : undefined,
@@ -136,7 +145,7 @@ export function createReportQueries({
       moderationCategory: isAdmin ? (i.moderationCategory || null) : undefined,
       serviceUnitId: i.serviceUnitId || null,
       service: unitInfo?.name,
-      storage: holds || mediator || isAdmin ? i.storage || unitInfo?.storageLocation || unitInfo?.location : undefined,
+      storage: canSeeStorage ? i.storage || (i.target ? undefined : (unitInfo?.storageLocation || unitInfo?.location)) : undefined,
       canComplain: capabilities.canSubmitReturnComplaint,
       complaints: i.complaints
         .filter(c => c.actor === me || isAdmin)
@@ -153,7 +162,9 @@ export function createReportQueries({
       keeper: accounts.get(i.custodian)?.name,
       holder: i.custodian ? (accounts.get(i.custodian)?.role === 'staff' ? 'petugas' : 'penemu') : '',
       target: accounts.get(i.target)?.name,
-      deposit: mine ? i.deposit : null,
+      deposit: mine && !depositExpired && !depositLocked ? i.deposit : null,
+      depositExpired: Boolean((mine || i.target === me) && depositExpired),
+      depositLocked: Boolean((mine || i.target === me) && depositLocked),
       receive: !!me && i.target === me,
       holds,
       secret: involved ? i.secret : undefined,
@@ -203,15 +214,17 @@ export function createReportQueries({
             ? c.messages.map(({ id: mid, by, text, time, image }) => ({ id: mid, by, text, time, hasImage: image && canRead ? true : undefined }))
             : [],
           pickup: !!c.pickup,
+          pickupExpired: codeExpired(c.pickup?.expiresAt, now),
           locked: c.pickup?.attempts >= 5,
           // Kode pengambilan HANYA untuk pemilik sah (c.actor === me), TIDAK PERNAH untuk Admin!
-          code: c.actor === me && !i.handoverHeld ? c.pickup?.code : undefined,
+          code: c.actor === me && !i.handoverHeld && !i.physicalCheckRequired && !codeExpired(c.pickup?.expiresAt, now) && !(c.pickup?.attempts >= 5) ? c.pickup?.code : undefined,
         }
       }),
     }
   }
 
   function matchesFor(report) {
+    if (report.hiddenFromPublic) return []
     const foundReport = report.type === 'temuan'
     const matches = []
     for (const candidate of items) {
@@ -224,7 +237,8 @@ export function createReportQueries({
     return matches
   }
 
-  function snapshot(u) {
+  function snapshot(sessionActor) {
+    const u = sessionActor && isAccountActive(sessionActor) ? sessionActor : null
     const rawMatches = personal(u) ? items.filter(i => i.author === u.id && i.type === 'hilang')
       .flatMap(matchesFor)
       .map(({ lost, found, score, reasons }) => ({ lost: lost.id, found: found.id, score, tier: matchTier(score), reasons }))
@@ -351,7 +365,7 @@ export function createReportQueries({
       : []
 
     const myNotices = notices
-      .filter(n => n.id === u?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
+      .filter(n => n.id === sessionActor?.id && (!n.matchKey || activeMatchNotices.has(n.matchKey)))
       .map(({ matchKey, ...notice }) => ({
         ...notice,
         item: notice.item ?? null,
@@ -397,7 +411,8 @@ export function createReportQueries({
       }
       const facultyServicesView = activeServicesList.map(svc => {
         const stored = visibleItems.filter(i => i.type === 'temuan' && !i.returned && (i.serviceUnitId === svc.id || i.custodian === svc.primaryStaffId || i.custodian === svc.id))
-        const pendingIn = visibleItems.filter(i => i.type === 'temuan' && !i.returned && (i.target === svc.primaryStaffId || i.target === svc.id))
+        const pendingIn = visibleItems.filter(i => i.type === 'temuan' && !i.returned && i.target &&
+          (i.target === svc.primaryStaffId || i.target === svc.id || accounts.get(i.target)?.serviceUnitId === svc.id))
         const returnedVia = visibleItems.filter(i => i.type === 'temuan' && i.returned && (i.serviceUnitId === svc.id || i.custodian === svc.primaryStaffId || i.custodian === svc.id))
         return {
           ...svc,
@@ -457,7 +472,7 @@ export function createReportQueries({
       matches,
       dismissedMatches: dismissedMatchesList,
       staffOptions: u ? allAccounts.filter(a => a.role === 'staff' && isAccountActive(a) && !a.restricted).map(publicUser) : [],
-      user: u ? selfUser(u) : null,
+      user: selfUser(sessionActor),
       items: itemViews,
       directChats: myDirectChats,
       caseThreads: myCaseThreads,

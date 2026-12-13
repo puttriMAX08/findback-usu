@@ -4,7 +4,7 @@ import { chatImage } from '../schema/chatImage.js'
 import { allow, check, field } from '../utils/validation.js'
 import { digits, timestamp } from '../utils/transaction.js'
 import { createAccountsService } from './accounts.js'
-import { services, personal, inArchive, updateDeadlines, hasTransaction, canReadClaimChat, canWriteClaimChat, isItemCustodian } from './lifecycle.js'
+import { services, personal, inArchive, updateDeadlines, hasTransaction, canReadClaimChat, canWriteClaimChat, isItemCustodian, reportContactId, codeExpired } from './lifecycle.js'
 import { createReportQueries, matchKey, matchNoticeScore } from './reportQueries.js'
 import { ACCOUNT_STATUS, isAccountActive } from '../utils/registration.js'
 import { isKtmReport } from '../config/waTemplates.js'
@@ -156,10 +156,10 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     const fields=Object.fromEntries(Object.entries(reportFields).map(([key,[,parse]])=>[key,parse(b[key],type)]))
     const target=found && b.titip && u.role!=='staff'?field(b.to,'tujuan penitipan',40):null
     if(target)check(accounts.get(target)?.role==='staff' && accounts.get(target).active,'Petugas belum aktif.')
-    const linkedLost=b.linkedLost ? items.find(entry=>entry.id===Number(b.linkedLost) && entry.type==='hilang' && !inArchive(entry) && !entry.archived) : null
+    const linkedLost=b.linkedLost ? items.find(entry=>entry.id===Number(b.linkedLost) && entry.type==='hilang' && entry.author!==u.id && !inArchive(entry) && !entry.archived && !entry.hiddenFromPublic) : null
     check(!b.linkedLost || (found && linkedLost),'Laporan kehilangan terkait tidak tersedia.',400)
     const staffUnit = found && u.role === 'staff' ? (u.serviceUnitId || u.id) : null
-    const i={...fields,complaints:[],serviceUnitId:staffUnit,storage:staffUnit?(services[staffUnit]?.location || services[u.id]?.location || null):null,linkedLost:linkedLost?.id,id:++state.sequence,type,author:u.id,custodian:found?u.id:null,target,deposit:target?digits():null,arbitration:false,returned:false,archived:false,claims:[],log:[]}
+    const i={...fields,complaints:[],serviceUnitId:staffUnit,storage:staffUnit?(services[staffUnit]?.location || services[u.id]?.location || null):null,linkedLost:linkedLost?.id,id:++state.sequence,type,author:u.id,custodian:found?u.id:null,target,deposit:target?digits():null,depositExpiresAt:target?Date.now()+currentSettings().depositCodeTtlHours*3_600_000:null,arbitration:false,returned:false,archived:false,claims:[],log:[]}
     items.unshift(i);record(i,staffUnit ? `Barang temuan dicatat langsung ke inventaris oleh ${u.name}` : 'Laporan dibuat');
     notifyMatches(i)
     if (isKtmReport(i)) {
@@ -208,6 +208,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     allow(isAccountActive(u))
     const i=items.find(i=>i.id===Number(id) && !i.archived && !i.cancelled)
     check(i,'Laporan tidak ditemukan.',404)
+    check(!i.hiddenFromPublic || u.role === 'admin' || isItemCustodian(u, i) || i.author === u.id || i.target === u.id || i.claims.some(claim => claim.actor === u.id), 'Laporan tidak ditemukan.', 404)
     if(action==='edit-report' || action==='cancel-report'){
       allow(personal(u) && i.author===u.id)
       const mode=editMode(i,u)
@@ -271,6 +272,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     }
     if(action==='release-handover'){
       allow(u.role==='admin');check(i.handoverHeld,'Serah terima tidak sedang ditahan.')
+      check(!i.physicalCheckRequired, 'Selesaikan pemeriksaan fisik sebelum mencabut penahanan serah terima.')
       const reason=field(b.reason,'alasan pencabutan penahanan',500)
       i.handoverHeld=false;i.handoverHoldReason=''
       record(i,'Admin mencabut penahanan serah terima')
@@ -433,31 +435,36 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     }
     check(!i.returned && i.type==='temuan','Transaksi barang sudah ditutup atau jenis laporan tidak sesuai.')
     if(action==='deposit'){
-      allow(u.id===i.custodian && u.role==='user');check(!i.target && !i.claims.some(c=>c.state==='Disetujui'),'Penitipan tidak tersedia.')
+      allow(u.id===i.custodian && u.role==='user' && !u.restricted);check(!i.target && !i.handoverHeld && !i.claims.some(c=>c.state==='Disetujui'),'Penitipan tidak tersedia.')
       check(accounts.get(b.to)?.role==='staff' && accounts.get(b.to).active,'Petugas belum aktif.')
       check(!i.claims.some(c=>c.actor===b.to),'Pilih petugas lain. Petugas tujuan terlibat sebagai pengaju klaim.')
-      i.target=b.to;i.depositAttempts=0;i.deposit=digits();record(i,'Penemu mengajukan penitipan');return
+      i.target=b.to;i.depositAttempts=0;i.deposit=digits();while(i.deposit===i.lastDepositCode)i.deposit=digits()
+      i.depositExpiresAt=Date.now()+currentSettings().depositCodeTtlHours*3_600_000
+      record(i,'Penemu mengajukan penitipan');notify(i.target,i,'Ada permintaan penitipan baru.');return
     }
     if(action==='cancel-deposit'){
-      allow(u.id===i.custodian && !!i.target);i.target=null;i.deposit=null;i.depositAttempts=0;record(i,'Permintaan penitipan dibatalkan sebelum penerimaan');return
+      allow(u.id===i.custodian && !!i.target);notify(i.target,i,'Penemu membatalkan permintaan penitipan.');i.target=null;i.lastDepositCode=i.deposit;i.deposit=null;i.depositExpiresAt=null;i.depositAttempts=0;record(i,'Permintaan penitipan dibatalkan sebelum penerimaan');return
     }
     if(action==='reject-deposit'){
       allow(i.target===u.id && u.role==='staff')
       const reason=field(b.reason,'alasan penolakan penitipan',500)
-      i.target=null;i.deposit=null;i.depositAttempts=0
+      i.target=null;i.lastDepositCode=i.deposit;i.deposit=null;i.depositExpiresAt=null;i.depositAttempts=0
       record(i,'Petugas menolak penitipan barang')
-      notify(i.author,i,'Permintaan penitipan ditolak petugas. Tanggung jawab tetap pada penemu.')
+      notify(i.author,i,`Penitipan ditolak petugas. Alasan: ${reason}. Tanggung jawab tetap pada penemu.`)
       audit(u,'deposit_rejected','report',i.id,reason,'success')
       return
     }
     if(action==='receive'){
       allow(i.target===u.id && u.role==='staff')
+      check(!codeExpired(i.depositExpiresAt), 'Kode penitipan telah kedaluwarsa. Penemu dapat membatalkan dan membuat penitipan baru.')
       check((i.depositAttempts || 0)<5,'Kode terkunci. Penemu dapat membatalkan dan membuat penitipan baru.')
       i.depositAttempts=(i.depositAttempts || 0)+1
       check(b.code===i.deposit,'Kode penitipan tidak sesuai.')
       const prevCustodian = i.custodian
-      i.target=null;i.deposit=null;i.custodian=u.id;i.serviceUnitId=u.serviceUnitId || u.id;i.storage=(b.storage ? field(b.storage,'lokasi penyimpanan',160) : null) || services[i.serviceUnitId]?.location || services[u.id]?.location
-      if (b.conditionNote) i.physicalCheckNote = field(b.conditionNote,'catatan kondisi awal',500)
+      const storage = b.storage ? field(b.storage,'lokasi penyimpanan',160) : null
+      const conditionNote = b.conditionNote ? field(b.conditionNote,'catatan kondisi awal',500) : ''
+      i.target=null;i.deposit=null;i.depositExpiresAt=null;i.custodian=u.id;i.serviceUnitId=u.serviceUnitId || u.id;i.storage=storage || services[i.serviceUnitId]?.location || services[u.id]?.location
+      if (conditionNote) i.physicalCheckNote = conditionNote
       record(i,'Titipan diterima oleh '+u.name);notify(i.author,i,'Petugas telah menerima titipan.')
       audit(u,'deposit_received','report',i.id,i.storage || 'Diterima petugas','success',{serviceUnitId:i.serviceUnitId})
       const notifiedTransfer = new Set([u.id, i.author, prevCustodian])
@@ -479,7 +486,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
       }
       return
     }
-    check(!i.target,'Tunggu konfirmasi penerimaan titipan.')
+    check(!i.target || action === 'message' || action === 'cancel-claim','Tunggu konfirmasi penerimaan titipan.')
     const validateLinkedLost = (actor, rawLostId, excludeClaimId = null) => {
       if (rawLostId === undefined || rawLostId === null || rawLostId === '') return null
       const lostId = Number(rawLostId)
@@ -607,6 +614,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     }
     check(c.state==='Disetujui','Hanya klaim yang disetujui dapat masuk ke serah terima.')
     check(!i.handoverHeld,'Proses serah terima sedang ditahan oleh admin.')
+    check(!i.physicalCheckRequired, 'Selesaikan pemeriksaan fisik sebelum serah terima.')
     if(action==='accept'){
       allow(mine);check(!c.waitUntil || Date.now()>=c.waitUntil,'Masa pengajuan keberatan belum selesai.');check(!c.pickup,'Penerimaan sudah dicatat.')
       const ttlMs = currentSettings().pickupCodeTtlHours * 3_600_000
@@ -614,14 +622,14 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     }
     if(action==='renew'){
       allow(mine)
-      const expired = Boolean(c.pickup?.expiresAt && Date.now() > c.pickup.expiresAt)
+      const expired = codeExpired(c.pickup?.expiresAt)
       check(c.pickup?.attempts>=5 || expired,'Kode masih aktif.')
       const ttlMs = currentSettings().pickupCodeTtlHours * 3_600_000
       c.pickup={code:digits(),attempts:0,expiresAt:Date.now()+ttlMs};return
     }
     check(action==='handover','Tindakan tidak dikenal.',400);allow(holds && !mine)
     check(c.pickup && c.pickup.attempts<5,'Pemilik perlu mengonfirmasi penerimaan atau memperbarui kode.')
-    check(!c.pickup.expiresAt || Date.now()<=c.pickup.expiresAt,'Kode pengambilan telah kedaluwarsa. Pemilik perlu menerbitkan kode baru.')
+    check(!codeExpired(c.pickup.expiresAt),'Kode pengambilan telah kedaluwarsa. Pemilik perlu menerbitkan kode baru.')
     c.pickup.attempts++;check(c.pickup.code===b.code,'Kode pengambilan salah.')
     c.pickup=null;i.returned=true;record(i,'Penyimpan mengonfirmasi penyerahan. Barang dikembalikan.')
     const targetLostId = c.linkedLostId || i.linkedLost
@@ -663,18 +671,21 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
 
   function sendDirectMessage(u, peerId, b = {}) {
     allow(personal(u) && isAccountActive(u) && !u.restricted)
+    check(peerId && peerId !== u.id, 'Akun tujuan chat tidak valid.', 400)
     const peer = accounts.get(peerId)
-    check(peer && isAccountActive(peer) && peer.id !== u.id, 'Akun tujuan tidak tersedia.', 404)
+    check(peer && personal(peer) && isAccountActive(peer), 'Akun tujuan tidak tersedia.', 404)
     const itemId = Number(b.itemId)
     const item = itemId ? items.find(entry => entry.id === itemId && !entry.archived && !entry.cancelled) : null
     check(item, 'Pilih laporan barang terkait untuk memulai chat.', 400)
     check(!inArchive(item), 'Laporan ini sudah selesai atau diarsipkan. Riwayat percakapan hanya dapat dibaca.', 400)
-    if (item.type === 'temuan' && u.id !== item.custodian) {
-      check(peerId === item.custodian, 'Tanggung jawab barang berada pada penyimpan saat ini. Hubungi penyimpan atau petugas yang berwenang.')
+    const holds = isItemCustodian(u, item)
+    check(!item.hiddenFromPublic || holds || item.author === u.id || item.claims.some(claim => claim.actor === u.id), 'Laporan tidak tersedia.', 404)
+    if (item.type === 'temuan' && !holds) {
+      check(peerId === reportContactId(u, item), 'Hubungi penyimpan barang saat ini.')
     }
     let chat = directChats.find(c => c.itemId === item.id && c.participants.includes(u.id) && c.participants.includes(peerId))
     if (!chat) {
-      const peerOwnsOrHolds = item.type === 'hilang' ? item.author === peerId : item.custodian === peerId
+      const peerOwnsOrHolds = reportContactId(u, item) === peerId
       check(peerOwnsOrHolds, 'Chat hanya dapat dimulai ke pelapor atau penyimpan laporan aktif.')
       chat = { id: randomUUID(), participants: [u.id, peerId], itemId: item.id, messages: [], lastRead: {} }
       directChats.push(chat)
@@ -1104,6 +1115,7 @@ export function createStore(state = { accounts: new Map(), sessions: new Map(), 
     devOutboxRetry: async id => ({ entry: await outbox.retryEntry(id) }),
     async reportPhoto(id) {
       const item = reportForPhoto(id)
+      check(!item.hiddenFromPublic, 'Foto laporan tidak tersedia.', 404)
       if (item.moderatedPhoto) return item.moderatedPhoto
       check(!item.photoReviewRequired, 'Foto publik sedang menunggu moderasi.', 404)
       return photoBytes(item.photo)

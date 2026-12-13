@@ -30,4 +30,4 @@ Dokumen ini mencatat hasil audit dan mekanisme penanganan kondisi tidak normal (
 
 ## 3. Asumsi & Keterbatasan yang Didokumentasikan
 - **Single-Admin Review**: Bila pada instansi hanya tersedia 1 akun Admin aktif, peninjauan keberatan tetap diizinkan dengan pencatatan alasan wajib pada `audit_logs` (direkomendasikan minimal 2 akun Admin aktif pada lingkungan produksi agar peninjau keberatan berbeda dari pemutus awal).
-- **Sinkronisasi `pgStore.js`**: Aksi baru `reject-deposit` dan `cancel-claim` telah aktif pada in-memory store (`store.js`) dan pengujian otomatis; untuk mode PostgreSQL penuh di produksi, perlu penyelarasan handler yang sama di `pgStore.js` sebelum diaktifkan di Vercel.
+- **Sinkronisasi PostgreSQL**: `pgStore.js` menangani `reject-deposit`, `cancel-claim`, `link-lost`, dan `staff-physical-check`. Migrasi `010_custody_transactions.sql` menyimpan riwayat penolakan, hasil pemeriksaan fisik, hubungan klaim, dan masa berlaku kode. Migrasi `011_persist_workflow_requests.sql` menyimpan permintaan akun serta rekomendasi yang diabaikan.

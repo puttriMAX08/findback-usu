@@ -1,5 +1,26 @@
 # Hasil Pengujian Sistem & Exception Flow — FindBack FASILKOM-TI
 
+## Audit PostgreSQL dan browser, 13 Desember 2026
+
+`npm test` menjalankan regresi in-memory dan [pengujian HTTP dengan `pgStore.js`](../backend/tests/pg_custody.test.js). Pengujian PostgreSQL memakai PGlite terisolasi, menjalankan migrasi dan seed, lalu memulai ulang API dan membuka kembali salinan data dari database uji. Pengujian browser memakai Edge dan database PostgreSQL lokal yang terpisah.
+
+Hasil akhir audit ini adalah 49 dari 49 tes lulus, build produksi berhasil, dan skenario Edge di bawah lulus.
+
+| Area | Skenario PostgreSQL melalui HTTP |
+|---|---|
+| Pelaporan dan pencocokan | Pendaftaran dan persetujuan akun, publikasi, pencocokan, arsip, aktivasi kembali, penutupan mandiri, pembatalan, dan persistensi rekomendasi yang diabaikan |
+| Penitipan dan inventaris | Penolakan dengan alasan, pengiriman ulang permintaan awal, kode baru, pembatalan, kode salah dan kedaluwarsa, penerimaan, lokasi simpan aktual, notifikasi perpindahan, akses pihak lain dan penemu lama |
+| Pemeriksaan fisik | Pemeriksaan tanpa klaim, data kondisi dan identitas pemeriksa, insiden rusak dan hilang, penahanan, notifikasi admin, serta pemeriksaan ulang sebelum penahanan dicabut |
+| Klaim dan mediasi | Pengaitan ulang dengan laporan kehilangan, batas akses lintas pengguna, pengingat 24/48 jam, eskalasi 72 jam, klaim bersaing, keberatan, pembatalan, dan komunikasi kasus per peserta |
+| Serah terima dan pengaduan | Konfirmasi satu pihak, kode kedaluwarsa, kode terkunci setelah lima percobaan, penerbitan ulang, restart sebelum konfirmasi kedua, penutupan laporan milik penerima, serta penyelesaian pengaduan |
+| Profil dan pemulihan | Profil tampilan, persetujuan perubahan data, permintaan akun setelah restart, token pemulihan sekali pakai, pencabutan sesi, dan perubahan sandi |
+
+Di Edge, pengujian mencakup penolakan dan penerimaan penitipan, penyimpanan pemeriksaan fisik tanpa klaim, tujuan tombol **Hubungi Penemu**, hilangnya tindakan edit untuk penemu, dan serah terima dua pihak hingga status tetap benar setelah halaman dimuat ulang.
+
+Dokumen flowchart bernomor 4.1–4.5 tidak tersedia di repo. Matriks di atas mengikuti skenario pada [spesifikasi transisi](STATE_TRANSITIONS.md), [alur pengecualian](EXCEPTION_FLOWS.md), dan [pencocokan laporan](MATCHING_AND_LINKING.md). Pemeriksaan ini memakai database terisolasi dan belum menjalankan migrasi pada Neon.
+
+## Catatan pengujian sebelum sinkronisasi PostgreSQL
+
 Tanggal eksekusi: **13 Desember 2026**
 Perintah pengujian: `npm test` (`node --test backend/tests/store.test.js backend/tests/admin.test.js backend/tests/chat_notifications.test.js backend/tests/e2e_exceptions.test.js backend/tests/accounts_nonwa.test.js backend/tests/matching_resolution.test.js backend/tests/resolution_conditionals.test.js backend/tests/mediation_case_comm.test.js`) dan `npm run build`.
 

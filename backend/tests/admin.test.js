@@ -144,6 +144,8 @@ test('Penahanan serah terima, pembatalan persetujuan, moderasi granular, layanan
 
   // Batasi klaim -> klaim baru ditolak
   db.act(admin, 3, 'moderate-report', { mode: 'restrict-claims', category: 'perlu_pemeriksaan', reason: 'Verifikasi awal' })
+  assert.throws(() => db.act(nia, 3, 'claim', { evidence: 'Coba akses laporan tersembunyi' }), { status: 404 })
+  db.act(admin, 3, 'moderate-report', { mode: 'unhide', reason: 'Informasi sensitif sudah disamarkan' })
   assert.throws(() => db.act(nia, 3, 'claim', { evidence: 'Coba klaim' }), { status: 409 })
   db.act(admin, 3, 'moderate-report', { mode: 'unrestrict-claims', reason: 'Verifikasi selesai' })
 
