@@ -275,7 +275,7 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
             {registeredInfo?.hasSession ? (
               <Link className="btn primary-access" to="/profil">Lihat status pendaftaran <ArrowRight size={17} /></Link>
             ) : (
-              <Link className="btn primary-access" to="/masuk">Masuk untuk pantau status <ArrowRight size={17} /></Link>
+              <Link className="btn primary-access" to="/masuk" onClick={() => window.alert('Cek Email Usu')}>Masuk untuk pantau status <ArrowRight size={17} /></Link>
             )}
             <Link className="btn alt" to="/">Kembali ke Beranda</Link>
           </div>
