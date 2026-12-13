@@ -22,9 +22,16 @@ export function useBackend() {
 
   useEffect(() => {
     refresh()
-    const timer = setInterval(refresh, 4000)
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) refresh()
+    }, 20_000)
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && !document.hidden) refresh()
+    }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
     return () => {
       clearInterval(timer)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
       revision.current++
     }
   }, [refresh])

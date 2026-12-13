@@ -27,7 +27,11 @@ const files = [
   '011_persist_workflow_requests.sql',
 ]
 
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL })
+const isLocal = /localhost|127\.0\.0\.1/i.test(process.env.DATABASE_URL)
+const client = new pg.Client({
+  connectionString: process.env.DATABASE_URL,
+  ssl: isLocal ? false : { rejectUnauthorized: false },
+})
 await client.connect()
 
 try {

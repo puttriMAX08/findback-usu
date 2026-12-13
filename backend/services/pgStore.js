@@ -59,22 +59,57 @@ const freshCode = previous => {
   return code
 }
 
+const TRANSIENT_PG_CODES = new Set([
+  'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ECONNREFUSED',
+  '57P01', '57P02', '57P03', '08000', '08003', '08006', '08P01',
+])
+
+function isTransientPgError(err) {
+  if (!err) return false
+  if (TRANSIENT_PG_CODES.has(err.code)) return true
+  const msg = String(err.message || '')
+  return /ECONNRESET|Connection terminated|connection timeout|timeout exceeded when trying to connect|Client has encountered a connection error|socket hang up/i.test(msg)
+}
+
+async function withPgRetry(fn, retries = 2) {
+  let attempt = 0
+  while (true) {
+    try {
+      return await fn()
+    } catch (err) {
+      if (attempt >= retries || !isTransientPgError(err)) throw err
+      attempt += 1
+      await new Promise(resolve => setTimeout(resolve, attempt * 400))
+    }
+  }
+}
+
 function createPool(connectionString) {
   readServerConfig()
   const url = connectionString || process.env.DATABASE_URL
   if (!url) {
     throw new Error('DATABASE_URL belum diatur. Isi DATABASE_URL di backend/.env atau Environment Variables Vercel.')
   }
+  const isLocal = /localhost|127\.0\.0\.1/i.test(url)
   const pool = new pg.Pool({
     connectionString: url,
-    max: process.env.VERCEL ? 5 : 10,
-    idleTimeoutMillis: 10_000,
-    connectionTimeoutMillis: 15_000,
+    ssl: isLocal ? false : { rejectUnauthorized: false },
+    max: process.env.VERCEL ? 5 : 8,
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 30_000,
     keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
   })
   pool.on('error', err => {
     console.error('[pg pool idle error]', err?.message || err)
   })
+  pool.on('connect', client => {
+    client.on('error', err => {
+      console.error('[pg client error]', err?.message || err)
+    })
+  })
+  const rawQuery = pool.query.bind(pool)
+  pool.query = (...args) => withPgRetry(() => rawQuery(...args))
   return pool
 }
 
@@ -82,19 +117,32 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
   const pool = providedPool || createPool(connectionString)
   const outbox = createPgWaOutbox(pool, whatsappProvider)
 
-  async function withTransaction(fn) {
-    const client = await pool.connect()
-    try {
-      await client.query('BEGIN')
-      const result = await fn(client)
-      await client.query('COMMIT')
-      return result
-    } catch (error) {
-      await client.query('ROLLBACK').catch(() => {})
-      throw error
-    } finally {
-      client.release()
-    }
+  const STATE_CACHE_TTL_MS = 15_000
+  const SWEEP_INTERVAL_MS = 60_000
+  let stateCache = { value: null, expiresAt: 0, pending: null, lastSweepAt: 0 }
+  const invalidateStateCache = () => {
+    stateCache.value = null
+    stateCache.expiresAt = 0
+  }
+
+  async function withTransaction(fn, { skipInvalidate = false } = {}) {
+    return withPgRetry(async () => {
+      const client = await pool.connect()
+      let broken = false
+      try {
+        await client.query('BEGIN')
+        const result = await fn(client)
+        await client.query('COMMIT')
+        if (!skipInvalidate) invalidateStateCache()
+        return result
+      } catch (error) {
+        if (isTransientPgError(error)) broken = true
+        await client.query('ROLLBACK').catch(() => { broken = true })
+        throw error
+      } finally {
+        client.release(broken)
+      }
+    })
   }
 
   async function loadState(db = pool) {
@@ -1466,19 +1514,38 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     })
   }
 
-  async function snapshot(actor) {
-    let state = await loadState(pool)
-    if (await withTransaction(client => sweepDeadlines(client, state))) {
-      state = await loadState(pool)
+  async function getCachedState() {
+    const now = Date.now()
+    if (stateCache.value && now < stateCache.expiresAt) {
+      return stateCache.value
     }
+    if (stateCache.pending) {
+      return stateCache.pending
+    }
+    stateCache.pending = (async () => {
+      let state = await loadState(pool)
+      if (Date.now() - stateCache.lastSweepAt >= SWEEP_INTERVAL_MS) {
+        stateCache.lastSweepAt = Date.now()
+        if (await withTransaction(client => sweepDeadlines(client, state), { skipInvalidate: true })) {
+          state = await loadState(pool)
+        }
+      }
+      stateCache.value = state
+      stateCache.expiresAt = Date.now() + STATE_CACHE_TTL_MS
+      return state
+    })().finally(() => {
+      stateCache.pending = null
+    })
+    return stateCache.pending
+  }
+
+  async function snapshot(actor) {
+    const state = await getCachedState()
     return createReportQueries(state).snapshot(actor)
   }
 
   async function search(actor, filters) {
-    let state = await loadState(pool)
-    if (await withTransaction(client => sweepDeadlines(client, state))) {
-      state = await loadState(pool)
-    }
+    const state = await getCachedState()
     return createReportQueries(state).search(actor, filters)
   }
 
@@ -2580,9 +2647,11 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
     const nid = b?.notificationId != null ? Number(b.notificationId) : null
     if (nid && Number.isInteger(nid)) {
       await pool.query('UPDATE notifications SET read_at = now() WHERE id = $1 AND recipient_id = $2 AND read_at IS NULL', [nid, u.id])
+      invalidateStateCache()
       return
     }
     await pool.query('UPDATE notifications SET read_at = now() WHERE recipient_id = $1 AND read_at IS NULL', [u.id])
+    invalidateStateCache()
   }
 
   const requireAdmin = u => allow(u?.role === 'admin' && isAccountActive(u))
