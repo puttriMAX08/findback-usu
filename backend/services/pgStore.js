@@ -65,12 +65,17 @@ function createPool(connectionString) {
   if (!url) {
     throw new Error('DATABASE_URL belum diatur. Isi DATABASE_URL di backend/.env atau Environment Variables Vercel.')
   }
-  return new pg.Pool({
+  const pool = new pg.Pool({
     connectionString: url,
     max: process.env.VERCEL ? 5 : 10,
     idleTimeoutMillis: 10_000,
-    connectionTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 15_000,
+    keepAlive: true,
   })
+  pool.on('error', err => {
+    console.error('[pg pool idle error]', err?.message || err)
+  })
+  return pool
 }
 
 export function createPgStore({ pool: providedPool, connectionString, whatsappProvider } = {}) {

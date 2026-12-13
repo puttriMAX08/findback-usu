@@ -504,7 +504,7 @@ export function createReportQueries({
     const query = typeof filters.q === 'string' ? filters.q.trim().toLowerCase() : ''
     const archive = filters.archive === 'true'
     return items
-      .filter(i => canSeeReport(i, u) && !i.cancelled && inArchive(i) === archive &&
+      .filter(i => canSeeReport(i, u) && !i.hiddenFromPublic && !i.cancelled && inArchive(i) === archive &&
         (!filters.type || i.type === filters.type) &&
         (!filters.cat || i.cat === filters.cat) &&
         (!filters.date || i.date === filters.date) &&
