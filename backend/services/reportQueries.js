@@ -7,7 +7,7 @@ import { IDENTITY_TYPES, REQUESTABLE_ROLES, USER_TYPES, STUDY_PROGRAMS, accountS
 import { PREFERENCE_EVENTS } from '../config/waTemplates.js'
 import { isDevOutboxEnabled } from './whatsappProvider.js'
 import { MODERATION_CATEGORIES, COMPLAINT_CATEGORIES, SETTINGS_META, resolveSettings } from '../config/settings.js'
-import { buildReportTracking, buildClaimTracking } from './tracking.js'
+import { buildReportTracking, buildClaimTracking, buildCapabilities } from './tracking.js'
 
 const recommendationScore = 40
 export const matchNoticeScore = 60
@@ -105,9 +105,12 @@ export function createReportQueries({
     const unitInfo = serviceById.get(i.serviceUnitId || i.target || i.custodian) || services[i.target || i.custodian]
     const now = Date.now()
     const tracking = buildReportTracking(i, { items, accounts, unitInfo, user: u, isAdmin, holds, reviewer, now })
+    const capabilities = buildCapabilities(i, { items, user: u, isAdmin, holds, reviewer, editMode: mode, contactPeer, now })
 
     return {
       id, type, name, cat, color, loc, date, dateLabel: dateLabel(date, today), desc, log, tracking,
+      resolution: tracking.resolution,
+      capabilities,
       linkedLost: linked && canSeeReport(linked, u) ? linkedLost : undefined,
       photo, related, contactPeer,
       cancelled: !!i.cancelled,
@@ -133,7 +136,7 @@ export function createReportQueries({
       serviceUnitId: i.serviceUnitId || null,
       service: unitInfo?.name,
       storage: holds || mediator || isAdmin ? i.storage || unitInfo?.storageLocation || unitInfo?.location : undefined,
-      canComplain: personal(u) && !i.cancelled && (i.returned || i.claims.length > 0 || i.arbitration) && !i.complaints.some(c => c.actor === me && !c.result),
+      canComplain: capabilities.canSubmitReturnComplaint,
       complaints: i.complaints
         .filter(c => c.actor === me || isAdmin)
         .map(({ id: cid, text, result, category, status: cStatus, notes, resolvedBy }) => ({
@@ -152,13 +155,13 @@ export function createReportQueries({
       receive: !!me && i.target === me,
       holds,
       secret: involved ? i.secret : undefined,
-      canClaim: personal(u) && !u?.restricted && !i.cancelled && !i.claimsRestricted && !i.handoverHeld && !mine && !holds && !i.target && !i.returned && i.type === 'temuan' && !i.claims.some(c => c.actor === me || c.pickup),
-      canDeposit: holds && u?.role === 'user' && !i.target && !i.returned && !i.handoverHeld && !i.claims.some(c => c.state === 'Disetujui'),
+      canClaim: capabilities.canSubmitClaim,
+      canDeposit: capabilities.canRequestDeposit,
       reviewer,
       arbitration: i.arbitration,
       handoverStarted: i.claims.some(c => c.pickup),
       appealUntil: i.claims.some(c => c.actor === me) ? i.claims.find(c => c.state === 'Disetujui')?.waitUntil : undefined,
-      canArchive: isAdmin && !i.cancelled && !i.complaints.length && !hasTransaction(items, i) && !i.claims.length && !i.target && !i.handoverHeld && (i.type === 'hilang' || i.returned),
+      canArchive: capabilities.canArchive,
       potentialLostCount: i.type === 'temuan' && !i.returned && !i.cancelled && (holds || isAdmin)
         ? items.filter(l => l.type === 'hilang' && !l.hiddenFromPublic && !l.cancelled && !l.archived && (matching(l, i)?.score || 0) >= recommendationScore).length
         : 0,

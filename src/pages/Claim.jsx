@@ -225,6 +225,6 @@ export function Chat({ role, items, act, sendClaimMessage, grantChatAccess }) {
         </button>
       </section>
     )}
-    {!closed && !isAdmin && claim.state === 'Disetujui' && (claim.mine || item.holds) && <p><Link className="btn" to={'/serah-terima/' + id}>Lanjut ke serah terima</Link></p>}
+    {!closed && !isAdmin && claim.state === 'Disetujui' && (item.capabilities ? item.capabilities.canPerformHandover : (!(claim.waitUntil > Date.now()) && !item.handoverHeld && (claim.mine || item.holds))) && <p><Link className="btn" to={'/serah-terima/' + id}>Lanjut ke serah terima</Link></p>}
   </div>
 }

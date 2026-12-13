@@ -11,6 +11,8 @@
  *  5. Scoped Activity Timeline (public vs private; never leaks sensitive data or pickup codes)
  */
 
+import { personal, hasTransaction, inArchive } from './lifecycle.js'
+
 const PRIVATE_LOG_PATTERNS = [
   /kode\s+\d{4,8}/i,
   /alasan\s*:/i,
@@ -106,6 +108,142 @@ export function buildVisibilityInfo(item) {
   return { code: 'published', label: 'Dipublikasikan', tone: 'success' }
 }
 
+export function computeResolution(item, items = []) {
+  const lastLog = (item.log || []).at(-1) || ''
+  const sep = lastLog.indexOf(' — ')
+  const lastTime = sep > 0 ? lastLog.slice(0, sep).trim() : null
+
+  if (item.cancelled) {
+    return {
+      method: 'cancelled',
+      label: 'Dibatalkan oleh pelapor',
+      resolvedAt: lastTime,
+      hasReturnTransaction: false,
+    }
+  }
+  if (item.archived && !item.returned && !item.inactive) {
+    return {
+      method: 'archived_moderation',
+      label: 'Diarsipkan melalui moderasi',
+      resolvedAt: lastTime,
+      hasReturnTransaction: false,
+    }
+  }
+  if (item.inactive && !item.returned) {
+    return {
+      method: 'archived_inactive',
+      label: 'Diarsipkan karena tidak aktif',
+      resolvedAt: lastTime,
+      hasReturnTransaction: false,
+    }
+  }
+  if (item.returned) {
+    if (item.type === 'temuan') {
+      return {
+        method: 'findback_return',
+        label: 'Dikembalikan melalui FindBack',
+        resolvedAt: lastTime,
+        hasReturnTransaction: true,
+      }
+    }
+    const linkedFounds = items.filter(f =>
+      !f.archived && !f.cancelled && (
+        f.linkedLost === item.id ||
+        (f.claims || []).some(c => c.linkedLostId === item.id)
+      ),
+    )
+    const returnedViaFindBack = Boolean(
+      linkedFounds.some(f => f.returned) ||
+      (item.log || []).some(l => /serah terima/i.test(l)),
+    )
+    if (returnedViaFindBack) {
+      return {
+        method: 'findback_return',
+        label: 'Dikembalikan melalui FindBack',
+        resolvedAt: lastTime,
+        hasReturnTransaction: true,
+      }
+    }
+    return {
+      method: 'self_found',
+      label: 'Ditemukan secara mandiri',
+      resolvedAt: lastTime,
+      hasReturnTransaction: false,
+    }
+  }
+  return {
+    method: null,
+    label: null,
+    resolvedAt: null,
+    hasReturnTransaction: false,
+  }
+}
+
+export function hasEligibleReturnTransactionForComplaint(item) {
+  if (!item || item.cancelled || item.type !== 'temuan') return false
+  if (item.returned) return true
+  if (item.handoverHeld) return true
+  const claims = item.claims || []
+  if (claims.some(c => c.state === 'Disetujui')) return true
+  if (item.arbitration && claims.some(c => c.state === 'Menunggu')) return true
+  return false
+}
+
+export function canSubmitReturnComplaint(item, user) {
+  if (!personal(user) || user?.restricted) return false
+  if (!hasEligibleReturnTransactionForComplaint(item)) return false
+  if ((item.complaints || []).some(c => c.actor === user.id && !c.result)) return false
+  return true
+}
+
+export function buildCapabilities(item, { items = [], user, isAdmin = false, holds = false, reviewer = false, editMode = null, contactPeer = null, now = Date.now() }) {
+  const me = user?.id
+  const mine = item.author === me
+  const archivedOrDone = inArchive(item)
+  const approvedClaim = (item.claims || []).find(c => c.state === 'Disetujui')
+  const inAppealWindow = Boolean(approvedClaim && approvedClaim.waitUntil && approvedClaim.waitUntil > now)
+  const canHandoverActor = Boolean(approvedClaim && (approvedClaim.actor === me || holds))
+  const hasActiveTx = item.type === 'hilang' ? hasTransaction(items, item) : false
+
+  return {
+    canEditReport: Boolean(editMode),
+    canCancelReport: editMode === 'full',
+    canSubmitClaim: Boolean(
+      personal(user) && !user?.restricted && !item.cancelled && !item.claimsRestricted &&
+      !item.handoverHeld && !mine && !holds && !item.target && !item.returned &&
+      item.type === 'temuan' && !(item.claims || []).some(c => c.actor === me || c.pickup),
+    ),
+    canContactReporter: Boolean(contactPeer && !archivedOrDone && !item.cancelled),
+    canReportFoundForLost: Boolean(
+      item.type === 'hilang' && !archivedOrDone && !mine && personal(user) && !user?.restricted,
+    ),
+    canRequestDeposit: Boolean(
+      holds && user?.role === 'user' && !item.target && !item.returned &&
+      !item.handoverHeld && !(item.claims || []).some(c => c.state === 'Disetujui'),
+    ),
+    canCancelDeposit: Boolean(mine && item.deposit && !item.returned),
+    canReceiveDeposit: Boolean(me && item.target === me && !item.returned),
+    canReviewClaim: Boolean(
+      !item.returned && reviewer && (item.claims || []).some(c => c.state === 'Menunggu'),
+    ),
+    canPerformHandover: Boolean(
+      !item.returned && !item.handoverHeld && !inAppealWindow && canHandoverActor,
+    ),
+    canSubmitReturnComplaint: canSubmitReturnComplaint(item, user),
+    canCloseAsSelfFound: Boolean(
+      item.type === 'hilang' && mine && !item.cancelled && !item.returned && !hasActiveTx,
+    ),
+    canMarkStillLost: Boolean(
+      item.type === 'hilang' && mine && !item.cancelled && !item.returned,
+    ),
+    canArchive: Boolean(
+      isAdmin && !item.cancelled && !(item.complaints || []).length && !hasTransaction(items, item) &&
+      !(item.claims || []).length && !item.target && !item.handoverHeld &&
+      (item.type === 'hilang' || item.returned),
+    ),
+  }
+}
+
 export function buildClaimTracking(item, claim, now = Date.now()) {
   const closed = Boolean(item.returned)
   const isApproved = claim.state === 'Disetujui'
@@ -139,23 +277,18 @@ export function buildClaimTracking(item, claim, now = Date.now()) {
     claimStatus = { code: 'pending_review', label: 'Menunggu verifikasi', tone: 'info' }
   }
 
-  // 5-step Claim Progress: Pengajuan -> Verifikasi -> Keputusan -> Serah Terima -> Selesai
+  // Adaptive Claim Progress based on actual transaction path
   let steps
   if (isCancelled) {
     steps = [
       { id: 'submit', label: 'Pengajuan', state: 'done' },
-      { id: 'verify', label: 'Dibatalkan', state: 'failed' },
-      { id: 'decide', label: 'Keputusan', state: 'upcoming' },
-      { id: 'handover', label: 'Serah Terima', state: 'upcoming' },
-      { id: 'done', label: 'Selesai', state: 'upcoming' },
+      { id: 'cancelled', label: 'Dibatalkan', state: 'failed' },
     ]
   } else if (isRejected) {
     steps = [
       { id: 'submit', label: 'Pengajuan', state: 'done' },
       { id: 'verify', label: 'Verifikasi', state: 'done' },
       { id: 'decide', label: 'Ditolak', state: 'failed' },
-      { id: 'handover', label: 'Serah Terima', state: 'upcoming' },
-      { id: 'done', label: 'Selesai', state: 'upcoming' },
     ]
   } else if (closed && isApproved) {
     steps = [
@@ -197,6 +330,7 @@ export function buildClaimTracking(item, claim, now = Date.now()) {
 export function buildReportTracking(item, { items = [], accounts, unitInfo, user, isAdmin, holds, reviewer, now = Date.now() }) {
   const custody = buildCustodyInfo(item, accounts, unitInfo)
   const visibility = buildVisibilityInfo(item)
+  const resolution = computeResolution(item, items)
 
   let reportStatus
   let progress
@@ -210,11 +344,7 @@ export function buildReportTracking(item, { items = [], accounts, unitInfo, user
     )
     const activeClaimOnLinked = linkedFounds.some(f => f.claims.some(c => (c.linkedLostId === item.id || (f.linkedLost === item.id && c.actor === item.author)) && c.state === 'Menunggu'))
     const approvedClaimOnLinked = linkedFounds.some(f => f.claims.some(c => (c.linkedLostId === item.id || (f.linkedLost === item.id && c.actor === item.author)) && c.state === 'Disetujui' && !f.returned))
-    const returnedViaFindBack = Boolean(
-      linkedFounds.some(f => f.returned) ||
-      (item.log || []).some(l => /serah terima/i.test(l)),
-    )
-    const selfFound = Boolean(item.returned && !returnedViaFindBack)
+    const selfFound = resolution.method === 'self_found'
 
     if (item.cancelled) {
       reportStatus = { code: 'cancelled', label: 'Laporan dibatalkan', tone: 'neutral', summary: 'Pelapor membatalkan laporan kehilangan ini.' }
@@ -223,10 +353,8 @@ export function buildReportTracking(item, { items = [], accounts, unitInfo, user
         caption: 'Laporan telah dibatalkan oleh pelapor.',
         steps: [
           { id: 'reported', label: 'Dilaporkan', state: 'done' },
-          { id: 'searching', label: 'Pencarian', state: 'failed' },
-          { id: 'verify', label: 'Verifikasi', state: 'upcoming' },
-          { id: 'pickup', label: 'Pengambilan', state: 'upcoming' },
-          { id: 'done', label: 'Selesai', state: 'upcoming' },
+          { id: 'searching', label: 'Pencarian', state: 'done' },
+          { id: 'cancelled', label: 'Dibatalkan', state: 'failed' },
         ],
       }
     } else if (item.inactive) {
@@ -236,10 +364,8 @@ export function buildReportTracking(item, { items = [], accounts, unitInfo, user
         caption: 'Laporan diarsipkan karena tidak ada pembaruan aktif.',
         steps: [
           { id: 'reported', label: 'Dilaporkan', state: 'done' },
-          { id: 'searching', label: 'Diarsipkan', state: 'held' },
-          { id: 'verify', label: 'Verifikasi', state: 'upcoming' },
-          { id: 'pickup', label: 'Pengambilan', state: 'upcoming' },
-          { id: 'done', label: 'Selesai', state: 'upcoming' },
+          { id: 'searching', label: 'Pencarian', state: 'done' },
+          { id: 'archived', label: 'Diarsipkan', state: 'held' },
         ],
       }
     } else if (item.returned) {
@@ -253,13 +379,11 @@ export function buildReportTracking(item, { items = [], accounts, unitInfo, user
       }
       progress = {
         mode: selfFound ? 'self_found' : 'normal',
-        caption: selfFound ? 'Diselesaikan secara mandiri tanpa proses klaim & serah terima sistem.' : 'Pengembalian barang telah selesai dikonfirmasi.',
+        caption: selfFound ? 'Diselesaikan secara mandiri tanpa proses klaim atau serah terima melalui FindBack.' : 'Pengembalian barang telah selesai dikonfirmasi.',
         steps: selfFound
           ? [
               { id: 'reported', label: 'Dilaporkan', state: 'done' },
               { id: 'searching', label: 'Pencarian', state: 'done' },
-              { id: 'verify', label: 'Verifikasi', state: 'skipped' },
-              { id: 'pickup', label: 'Pengambilan', state: 'skipped' },
               { id: 'done', label: 'Ditemukan Mandiri', state: 'done' },
             ]
           : [
@@ -325,10 +449,7 @@ export function buildReportTracking(item, { items = [], accounts, unitInfo, user
         caption: 'Laporan temuan dibatalkan.',
         steps: [
           { id: 'reported', label: 'Dilaporkan', state: 'done' },
-          { id: 'available', label: 'Dibatalkan', state: 'failed' },
-          { id: 'verify', label: 'Verifikasi', state: 'upcoming' },
-          { id: 'handover', label: 'Serah Terima', state: 'upcoming' },
-          { id: 'done', label: 'Selesai', state: 'upcoming' },
+          { id: 'cancelled', label: 'Dibatalkan', state: 'failed' },
         ],
       }
     } else if (item.returned) {
@@ -341,7 +462,7 @@ export function buildReportTracking(item, { items = [], accounts, unitInfo, user
           { id: 'available', label: 'Tersedia', state: 'done' },
           { id: 'verify', label: 'Verifikasi', state: 'done' },
           { id: 'handover', label: 'Serah Terima', state: 'done' },
-          { id: 'done', label: 'Selesai', state: 'done' },
+          { id: 'done', label: 'Dikembalikan', state: 'done' },
         ],
       }
     } else if (item.handoverHeld || hasAppeal) {
@@ -481,6 +602,7 @@ export function buildReportTracking(item, { items = [], accounts, unitInfo, user
 
   return {
     reportStatus,
+    resolution,
     custody,
     visibility,
     progress,
