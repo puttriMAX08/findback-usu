@@ -15,6 +15,7 @@ import ChatCenter from './pages/ChatCenter'
 import Handover from './pages/Handover'
 import { Staff, Admin } from './pages/Dashboard'
 import DevWaOutbox from './pages/DevWaOutbox'
+import Guide from './pages/Guide'
 
 function ActionProgress() {
   return <div className="fb-progress" role="status">
@@ -72,6 +73,7 @@ export default function App() {
           <Route path="/serah-terima/:id" element={<Handover {...p} />} />
           <Route path="/petugas" element={<Staff {...p} />} />
           <Route path="/admin" element={<Admin {...p} />} />
+          <Route path="/panduan" element={<Guide {...p} />} />
           <Route path="/dev/wa-outbox" element={<DevWaOutbox {...p} />} />
         </Routes> : <p className="fb-initial" role="status">
           <span className="fb-spinner" aria-hidden="true" />
