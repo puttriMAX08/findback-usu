@@ -4,7 +4,7 @@ import {
   Scale, ExternalLink, Lock, MessageSquare, CheckCircle2, Clock,
   AlertTriangle, Send, FileText, ShieldAlert, History, Paperclip, X,
 } from 'lucide-react'
-import { PageHeader, StatusBadge, EmptyState } from '../../components/admin/AdminPrimitives'
+import { PageHeader, StatusBadge, EmptyState, PaginationBar } from '../../components/admin/AdminPrimitives'
 import { readImageFile } from '../../components/chatImage'
 
 const REQ_STATUS_META = {
@@ -32,17 +32,31 @@ export default function AdminMediationWorkspace({
     () => items.filter(i => !i.inArchive && (i.arbitration || i.claims.some(c => c.appeal) || i.handoverHeld)),
     [items],
   )
-  const [selectedId, setSelectedId] = useState(evidenceId || cases[0]?.id || null)
+  const [selectedId, setSelectedId] = useState(evidenceId || null)
   const [activeTab, setTab] = useState(evidenceId ? 'evidence' : 'overview')
-  const caseRef = useRef(null)
+  const [page, setPage] = useState(1)
   const scrollRef = useRef(null)
   function setActiveTab(tab) {
     setTab(tab)
     rememberEvidence(tab === 'evidence' ? selectedId : null)
   }
+  function closeDialog() {
+    if (busy) return
+    setSelectedId(null)
+    rememberEvidence(null)
+  }
   useEffect(() => {
-    if (evidenceId) caseRef.current?.scrollIntoView({ block: 'start' })
+    if (evidenceId) {
+      setSelectedId(evidenceId)
+      setTab('evidence')
+    }
   }, [evidenceId])
+  useEffect(() => {
+    if (!selectedId) return
+    const onKey = e => { if (e.key === 'Escape' && !busy) closeDialog() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectedId, busy])
   const [holdReason, setHoldReason] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -84,11 +98,15 @@ export default function AdminMediationWorkspace({
 
   useEffect(() => {
     if (selectedId && !cases.some(c => c.id === selectedId)) {
-      setSelectedId(evidenceId ? null : cases[0]?.id || null)
-    } else if (!selectedId && cases.length > 0 && !evidenceId) {
-      setSelectedId(cases[0].id)
+      setSelectedId(null)
+      rememberEvidence(null)
     }
-  }, [cases, selectedId, evidenceId])
+  }, [cases, selectedId])
+
+  const PAGE_SIZE = 10
+  const totalPages = Math.max(1, Math.ceil(cases.length / PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, page), totalPages)
+  const pagedCases = cases.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   const selected = cases.find(c => c.id === selectedId) || null
   const pendingClaims = useMemo(
@@ -327,9 +345,8 @@ export default function AdminMediationWorkspace({
                 </tr>
               </thead>
               <tbody>
-                {cases.map(item => {
+                {pagedCases.map(item => {
                   const hasAppeal = item.claims.some(c => c.appeal)
-                  const isOpen = selected?.id === item.id
                   const pendingCount = item.claims.filter(c => c.state === 'Menunggu').length
                   return (
                     <tr key={item.id}>
@@ -349,10 +366,10 @@ export default function AdminMediationWorkspace({
                       <td style={{ textAlign: 'right' }}>
                         <button
                           type="button"
-                          className={`adm-btn is-sm ${isOpen ? 'is-primary' : 'is-secondary'}`}
+                          className="adm-btn is-sm is-secondary"
                           onClick={() => { setSelectedId(item.id); setActiveTab('overview') }}
                         >
-                          {isOpen ? 'Sedang dibuka' : 'Periksa kasus'}
+                          Periksa kasus
                         </button>
                       </td>
                     </tr>
@@ -368,55 +385,79 @@ export default function AdminMediationWorkspace({
             sub="Kasus persaingan klaim atau pengajuan keberatan akan otomatis muncul di sini."
           />
         )}
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={cases.length}
+          onPage={setPage}
+        />
       </section>
 
-      {evidenceId && !selected && <p role="status">Kasus ini sudah tidak ada di daftar mediasi aktif.</p>}
+      {Boolean(evidenceId) && !selected && <p role="status">Kasus ini sudah tidak ada di daftar mediasi aktif.</p>}
       {selected && (
-        <section className="adm-panel" ref={caseRef} style={{ scrollMarginTop: 82 }}>
-          {/* CASE HEADER */}
-          <div className="adm-panel-head" style={{ flexWrap: 'wrap', gap: 12 }}>
-            <div>
-              <div className="adm-row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <h2 style={{ margin: 0 }}>#MED-{selected.id} · {selected.name}</h2>
-                <StatusBadge tone="info">{selected.status}</StatusBadge>
-                {selected.handoverHeld && <StatusBadge tone="danger">Serah terima ditahan</StatusBadge>}
+        <div
+          className="adm-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="adm-mediation-dialog-title"
+          onClick={e => { if (e.target === e.currentTarget && !busy) closeDialog() }}
+        >
+          <div className="adm-modal is-wide">
+            {/* CASE HEADER */}
+            <div className="adm-modal-head" style={{ flexWrap: 'wrap', gap: 12 }}>
+              <div>
+                <div className="adm-row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <h2 id="adm-mediation-dialog-title" style={{ margin: 0 }}>#MED-{selected.id} · {selected.name}</h2>
+                  <StatusBadge tone="info">{selected.status}</StatusBadge>
+                  {selected.handoverHeld && <StatusBadge tone="danger">Serah terima ditahan</StatusBadge>}
+                </div>
+                <p style={{ marginTop: 4 }}>
+                  Penanggung jawab: <strong>{selected.keeper || '—'}</strong> · Lokasi: {selected.storage || selected.loc} · {selected.claims.length} pengaju ({pendingClaims.length} menunggu keputusan)
+                </p>
               </div>
-              <p style={{ marginTop: 4 }}>
-                Penanggung jawab: <strong>{selected.keeper || '—'}</strong> · Lokasi: {selected.storage || selected.loc} · {selected.claims.length} pengaju ({pendingClaims.length} menunggu keputusan)
-              </p>
-            </div>
-            <Link state={{ mediationId: selected.id }} className="adm-btn is-secondary is-sm" to={`/barang/${selected.id}`}>
-              Detail barang <ExternalLink size={13} />
-            </Link>
-          </div>
-
-          {/* 5 STRUCTURED TABS */}
-          <div className="adm-tabs is-bar" role="tablist">
-            {[
-              { id: 'overview', label: '1. Ringkasan', icon: FileText },
-              { id: 'evidence', label: `2. Bukti & Klaim (${selected.claims.length})`, icon: Scale },
-              { id: 'comm', label: `3. Komunikasi${unreadCommTotal > 0 ? ` (${unreadCommTotal} baru)` : openReqsTotal > 0 ? ` (${openReqsTotal} tunggu)` : ''}`, icon: MessageSquare },
-              { id: 'decision', label: `4. Keputusan${pendingClaims.length > 0 ? ` (${pendingClaims.length})` : ''}`, icon: CheckCircle2 },
-              { id: 'history', label: '5. Riwayat', icon: History },
-            ].map(t => {
-              const Icon = t.icon
-              return (
+              <div className="adm-row" style={{ gap: 8, alignItems: 'center' }}>
+                <Link state={{ mediationId: selected.id }} className="adm-btn is-secondary is-sm" to={`/barang/${selected.id}`}>
+                  Detail barang <ExternalLink size={13} />
+                </Link>
                 <button
-                  key={t.id}
                   type="button"
-                  role="tab"
-                  aria-selected={activeTab === t.id}
-                  className={`adm-tab${activeTab === t.id ? ' is-active' : ''}`}
-                  onClick={() => setActiveTab(t.id)}
+                  className="adm-icon-btn"
+                  aria-label="Tutup dialog mediasi"
+                  disabled={busy}
+                  onClick={closeDialog}
                 >
-                  <Icon size={14} />
-                  {t.label}
+                  <X size={16} />
                 </button>
-              )
-            })}
-          </div>
+              </div>
+            </div>
 
-          <div className="adm-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {/* 5 STRUCTURED TABS */}
+            <div className="adm-tabs is-bar" role="tablist" style={{ flexShrink: 0 }}>
+              {[
+                { id: 'overview', label: '1. Ringkasan', icon: FileText },
+                { id: 'evidence', label: `2. Bukti & Klaim (${selected.claims.length})`, icon: Scale },
+                { id: 'comm', label: `3. Komunikasi${unreadCommTotal > 0 ? ` (${unreadCommTotal} baru)` : openReqsTotal > 0 ? ` (${openReqsTotal} tunggu)` : ''}`, icon: MessageSquare },
+                { id: 'decision', label: `4. Keputusan${pendingClaims.length > 0 ? ` (${pendingClaims.length})` : ''}`, icon: CheckCircle2 },
+                { id: 'history', label: '5. Riwayat', icon: History },
+              ].map(t => {
+                const Icon = t.icon
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === t.id}
+                    className={`adm-tab${activeTab === t.id ? ' is-active' : ''}`}
+                    onClick={() => setActiveTab(t.id)}
+                  >
+                    <Icon size={14} />
+                    {t.label}
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="adm-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {/* TAB 1: RINGKASAN */}
             {activeTab === 'overview' && (
               <>
@@ -862,8 +903,9 @@ export default function AdminMediationWorkspace({
                 )}
               </div>
             )}
+            </div>
           </div>
-        </section>
+        </div>
       )}
     </>
   )

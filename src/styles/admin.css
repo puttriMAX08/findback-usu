@@ -964,6 +964,11 @@
   overflow: hidden;
 }
 
+.adm-modal.is-wide {
+  max-width: 1060px;
+  max-height: calc(100vh - 32px);
+}
+
 .adm-modal-head {
   padding: 16px 20px;
   border-bottom: 1px solid var(--adm-border);
