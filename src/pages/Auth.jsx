@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Eye, EyeOff, KeyRound, Shie
 import { Artwork } from '../assets/Artwork'
 import PhotoInput from '../components/PhotoInput'
 
-function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDispute, catalog, register = false }) {
+function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDispute, catalog, error, register = false }) {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const rawNext = params.get('next') || ''
@@ -370,6 +370,7 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
             </>
           )}
 
+          {(localError || error) && <p className="notice-error" role="alert">{localError || error}</p>}
           <button className="btn primary-access" disabled={busy}>
             {busy ? 'Memproses…' : register ? 'Kirim Pendaftaran' : 'Masuk'} <ArrowRight size={17} />
           </button>

@@ -967,6 +967,17 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
             byWhatsapp ? 'whatsapp' : null,
             byEmail ? 'email' : null,
           ].filter(Boolean).join('+')
+          const conflictFields = [
+            byIdentity ? 'Nomor identitas' : null,
+            byWhatsapp ? 'nomor telepon / WhatsApp' : null,
+            byEmail ? 'email' : null,
+          ].filter(Boolean)
+          const fieldText = conflictFields.length === 1
+            ? conflictFields[0]
+            : conflictFields.length === 2
+              ? `${conflictFields[0]} dan ${conflictFields[1]}`
+              : `${conflictFields.slice(0, -1).join(', ')}, serta ${conflictFields[conflictFields.length - 1]}`
+          const capitalized = fieldText ? fieldText.charAt(0).toUpperCase() + fieldText.slice(1) : 'Data akun'
           await client.query(
             `INSERT INTO registration_duplicate_signals
                (matched_account_id, attempted_name, identity_type, identity_number, whatsapp, signal_type, client_ip)
@@ -974,7 +985,7 @@ export function createPgStore({ pool: providedPool, connectionString, whatsappPr
             [matched.id, input.name, input.identityType, input.identityNumber, input.whatsapp, signalType, ip],
           )
           duplicateError = Object.assign(
-            new Error('Nomor identitas, nomor telepon, atau email sudah terdaftar. Percobaan ini dicatat untuk tinjauan admin.'),
+            new Error(`${capitalized} sudah terdaftar pada akun lain. Gunakan data yang belum dipakai atau hubungi Admin jika merasa identitas Anda disalahgunakan.`),
             { status: 409 },
           )
           return null
