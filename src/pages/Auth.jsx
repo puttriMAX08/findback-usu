@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowRight, CheckCircle2, Clock, Eye, EyeOff, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Eye, EyeOff, KeyRound, ShieldAlert, ShieldCheck, TicketCheck } from 'lucide-react'
 import { Artwork } from '../assets/Artwork'
 import PhotoInput from '../components/PhotoInput'
 
@@ -180,9 +180,15 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
           <label>Email atau nomor identitas<input name="login" required /></label>
           <label>Keterangan pendukung (opsional)<textarea name="note" rows={2} maxLength={400} placeholder="Contoh: Lupa sandi setelah ganti perangkat" /></label>
           <button className="btn primary-access" disabled={busy}>{busy ? 'Mengirim…' : 'Ajukan pemulihan ke Admin'} <ArrowRight size={17} /></button>
-          <div className="access-links">
-            <button type="button" className="link-btn" onClick={() => setStep('reset')}>Sudah menerima kode reset dari Admin?</button>
-            <button type="button" className="link-btn" onClick={() => setStep('form')}>Kembali ke Masuk</button>
+          <div className="access-help">
+            <div className="access-help-row">
+              <button type="button" className="link-chip" onClick={() => setStep('reset')}>
+                <TicketCheck size={14} aria-hidden="true" /> Sudah menerima kode reset dari Admin?
+              </button>
+              <button type="button" className="link-chip" onClick={() => setStep('form')}>
+                <ArrowLeft size={14} aria-hidden="true" /> Kembali ke Masuk
+              </button>
+            </div>
           </div>
         </form>
       ) : !register && step === 'reset' ? (
@@ -369,18 +375,30 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
           </button>
 
           {!register && (
-            <div className="access-links">
-              <button type="button" className="link-btn" onClick={() => setStep('forgot')}>Lupa kata sandi?</button>
-              <button type="button" className="link-btn" onClick={() => setStep('reset')}>Punya kode reset Admin?</button>
-              <button type="button" className="link-btn" onClick={() => setStep('dispute')}>Identitas saya dipakai orang lain</button>
+            <div className="access-help">
+              <div className="access-help-row">
+                <button type="button" className="link-chip" onClick={() => setStep('forgot')}>
+                  <KeyRound size={14} aria-hidden="true" /> Lupa kata sandi?
+                </button>
+                <button type="button" className="link-chip" onClick={() => setStep('reset')}>
+                  <TicketCheck size={14} aria-hidden="true" /> Punya kode reset Admin?
+                </button>
+              </div>
+              <button type="button" className="link-subtle" onClick={() => setStep('dispute')}>
+                <ShieldAlert size={14} aria-hidden="true" /> Identitas saya dipakai orang lain
+              </button>
             </div>
           )}
-          <p className="access-switch">
-            {register ? 'Sudah punya akun?' : 'Belum punya akun?'}{' '}
-            <Link to={(register ? '/masuk' : '/daftar') + (nextPath ? '?next=' + encodeURIComponent(nextPath) : '')}>
-              {register ? 'Masuk' : 'Daftar akun'}
+
+          <div className="access-switch-box">
+            <span>{register ? 'Sudah punya akun FindBack?' : 'Belum punya akun FindBack?'}</span>
+            <Link
+              className="access-switch-cta"
+              to={(register ? '/masuk' : '/daftar') + (nextPath ? '?next=' + encodeURIComponent(nextPath) : '')}
+            >
+              {register ? 'Masuk ke akun' : 'Daftar akun'} <ArrowRight size={15} aria-hidden="true" />
             </Link>
-          </p>
+          </div>
         </form>
       )}
     </section>

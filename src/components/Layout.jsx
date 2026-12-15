@@ -17,8 +17,8 @@ export function Navbar({ role, user, logout, unreadNotices = 0, chatUnread = 0 }
     localStorage.setItem('findback-theme', dark ? 'dark' : 'light')
   },[dark])
   return <>
-    <div className="utility"><div className="wrap"><span><Landmark size={14}/>Fasilkom-TI Universitas Sumatera Utara</span><button onClick={() => guide.current.showModal()}>Panduan layanan <ArrowUpRight size={13}/></button></div></div>
-    <header className="nav"><div className={`bar wrap${role === 'staff' ? ' is-staff' : ''}`}>
+    <div className="utility"><div className="wrap"><span><Landmark size={14}/>Fasilkom-TI Universitas Sumatera Utara</span><Link to="/panduan" className="utility-link">Panduan &amp; FAQ <ArrowUpRight size={13}/></Link></div></div>
+    <header className="nav"><div className={`bar wrap${role === 'staff' ? ' is-staff' : !role ? ' is-guest' : ''}`}>
       <Link to="/" className="logo"><span className="brandmark"><PackageSearch size={28}/></span><span>FindBack <em>Fasilkom-TI</em><small>Universitas Sumatera Utara</small></span></Link>
       <button className="menu-toggle" aria-label={open ? 'Tutup menu' : 'Buka menu'} aria-controls="site-nav" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button>
       <nav id="site-nav" className={open?'is-open':''} onClick={()=>setOpen(false)} aria-label="Navigasi utama">
@@ -44,7 +44,10 @@ export function Navbar({ role, user, logout, unreadNotices = 0, chatUnread = 0 }
           </NavLink>
         )}
         {role === 'admin' && <span className="session-name">{user?.name}</span>}
-        {role ? <button className="btn sm alt" onClick={async () => { if(await logout()) {setOpen(false);nav('/')} }}><LogOut size={16}/>Keluar</button> : <Link className="btn sm" to="/masuk"><LogIn size={16}/>Masuk</Link>}
+        {role ? <button className="btn sm alt" onClick={async () => { if(await logout()) {setOpen(false);nav('/')} }}><LogOut size={16}/>Keluar</button> : <>
+          <Link className="btn sm alt nav-register-btn" to="/daftar">Daftar</Link>
+          <Link className="btn sm" to="/masuk"><LogIn size={16}/>Masuk</Link>
+        </>}
       </div>
     </div></header>
     <dialog ref={guide} className="guide"><div className="row"><BookOpen/><h2>Panduan layanan</h2><button aria-label="Tutup panduan" onClick={() => guide.current.close()}><X/></button></div><ol><li><b>Cari barang.</b> Telusuri laporan berdasarkan nama, area Fasilkom-TI (pendopo, lab, ruang kelas, koridor), kategori, atau tanggal.</li><li><b>Buat atau balas laporan.</b> Laporkan barang hilang/temuan, atau klik <em>Saya menemukan barang ini</em> langsung dari halaman laporan kehilangan.</li><li><b>Klaim &amp; serah terima.</b> Ajukan klaim dengan ciri khusus, lalu ikuti verifikasi dan pertukaran kode 6 digit saat bertemu langsung.</li></ol></dialog>

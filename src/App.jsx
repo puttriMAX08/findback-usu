@@ -3,6 +3,7 @@ import { useBackend } from './hooks/useBackend'
 import { Link, Routes, Route, useLocation } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { Navbar, MobileBottomNav } from './components/Layout'
+import LiveAlerts from './components/LiveAlerts'
 
 import { Breadcrumb, Footer } from './components/PageFrame'
 import Home from './pages/Home'
@@ -15,6 +16,7 @@ import ChatCenter from './pages/ChatCenter'
 import Handover from './pages/Handover'
 import { Staff, Admin } from './pages/Dashboard'
 import DevWaOutbox from './pages/DevWaOutbox'
+import Guide from './pages/Guide'
 
 function ActionProgress() {
   return <div className="fb-progress" role="status">
@@ -38,6 +40,7 @@ export default function App() {
     return (
       <>
       {p.processing && <ActionProgress />}
+      <LiveAlerts {...p} />
       <Routes>
         <Route path="/notifikasi" element={<Admin initialSection="notifications" {...p} />} />
         <Route path="/admin/*" element={<Admin {...p} />} />
@@ -50,6 +53,7 @@ export default function App() {
   return (
     <>
       {p.processing && <ActionProgress />}
+      <LiveAlerts {...p} />
       <Navbar {...p} />
       <main className="wrap">
         <Breadcrumb role={role}/>
@@ -72,6 +76,7 @@ export default function App() {
           <Route path="/serah-terima/:id" element={<Handover {...p} />} />
           <Route path="/petugas" element={<Staff {...p} />} />
           <Route path="/admin" element={<Admin {...p} />} />
+          <Route path="/panduan" element={<Guide {...p} />} />
           <Route path="/dev/wa-outbox" element={<DevWaOutbox {...p} />} />
         </Routes> : <p className="fb-initial" role="status">
           <span className="fb-spinner" aria-hidden="true" />
