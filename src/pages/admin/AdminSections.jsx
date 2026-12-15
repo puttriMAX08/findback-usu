@@ -1243,13 +1243,25 @@ export function AdminUsersSection({
     } finally { setBusy(false) }
   }
 
+  useEffect(() => {
+    if (!selectedId) return
+    const onKey = e => { if (e.key === 'Escape' && !busy) setSelectedId(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectedId, busy])
+
   async function doAction(action) {
     if (!selected || !reason.trim() || busy) return
     if (action === 'suspend' && !window.confirm(`Tangguhkan akun ${selected.name}? Semua sesi aktif akan dicabut.`)) return
     setBusy(true)
     try {
       const ok = await adminAccountAction(selected.id, { action, reason: reason.trim() })
-      if (ok) { setReason(''); onFeedback(`Tindakan (${action}) pada ${selected.name} berhasil dicatat.`) }
+      if (ok) {
+        const targetName = selected.name
+        setReason('')
+        setSelectedId(null)
+        onFeedback(`Tindakan (${action}) pada ${targetName} berhasil dicatat.`)
+      }
     } finally { setBusy(false) }
   }
 
@@ -1259,7 +1271,12 @@ export function AdminUsersSection({
     setBusy(true)
     try {
       const ok = await assignStaffService(selected.id, { serviceUnitId: serviceId || null, reason: reason.trim() })
-      if (ok) { setReason(''); onFeedback(`Penugasan unit layanan untuk ${selected.name} diperbarui.`) }
+      if (ok) {
+        const targetName = selected.name
+        setReason('')
+        setSelectedId(null)
+        onFeedback(`Penugasan unit layanan untuk ${targetName} diperbarui.`)
+      }
     } finally { setBusy(false) }
   }
 
@@ -1398,7 +1415,6 @@ export function AdminUsersSection({
               </thead>
               <tbody>
                 {paged.map(reg => {
-                  const isOpen = selectedId === reg.id
                   const isStaff = reg.role === 'staff' || reg.requestedRole === 'staff'
                   return (
                     <tr key={reg.id}>
@@ -1437,7 +1453,7 @@ export function AdminUsersSection({
                           className="adm-btn is-secondary is-sm"
                           onClick={() => toggleSelect(reg)}
                         >
-                          {isOpen ? 'Tutup' : 'Kelola'}
+                          Kelola
                         </button>
                       </td>
                     </tr>
@@ -1450,95 +1466,145 @@ export function AdminUsersSection({
           <EmptyState icon={Users} message="Tidak ada akun dalam daftar ini." />
         )}
 
-        {selected && (
-          <div className="adm-inspector">
-            <div>
-              <strong style={{ fontSize: 15 }}>Detail Akun · {selected.name}</strong>
-              <span className="adm-cell-sub">
-                {selected.email || 'Tanpa email'}
-                {selected.resubmitCount > 0 ? ` · Pengajuan ulang #${selected.resubmitCount}` : ''}
-                {selected.reviewReason ? ` · Catatan terakhir: ${selected.reviewReason}` : ''}
-              </span>
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={filtered.length}
+          onPage={setPage}
+        />
+        </>
+        )}
+      </section>
+
+      {selected && (
+        <div
+          className="adm-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="adm-user-dialog-title"
+          onClick={e => { if (e.target === e.currentTarget && !busy) setSelectedId(null) }}
+        >
+          <div className="adm-modal">
+            <div className="adm-modal-head">
+              <div>
+                <h2 id="adm-user-dialog-title">Detail Akun · {selected.name}</h2>
+                <p>
+                  {selected.email || 'Tanpa email'}
+                  {selected.identityType ? ` · ${selected.identityType}: ${selected.identityNumber}` : ''}
+                  {selected.whatsapp ? ` · +${selected.whatsapp}` : ''}
+                  {selected.resubmitCount > 0 ? ` · Pengajuan ulang #${selected.resubmitCount}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="adm-icon-btn"
+                aria-label="Tutup dialog"
+                disabled={busy}
+                onClick={() => setSelectedId(null)}
+              >
+                <X size={16} />
+              </button>
             </div>
 
-            {selected.duplicateSignals?.length > 0 && (
-              <div className="adm-banner" style={{ background: 'var(--adm-warn-bg)', color: 'var(--adm-warn-ink)' }}>
+            <div className="adm-modal-body">
+              <div className="adm-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <StatusBadge tone={(selected.role === 'staff' || selected.requestedRole === 'staff') ? 'info' : 'neutral'}>
+                  {(selected.role === 'staff' || selected.requestedRole === 'staff') ? 'Petugas' : 'Pengguna'}
+                </StatusBadge>
+                <StatusBadge tone={STATUS_TONES[selected.status] || 'neutral'}>
+                  {STATUS_LABELS[selected.status] || selected.status}
+                </StatusBadge>
+                {selected.restricted && <StatusBadge tone="danger"><Lock size={11} /> Dibatasi</StatusBadge>}
+                {selected.activeCustodyCount > 0 && (
+                  <StatusBadge tone="info">{selected.activeCustodyCount} barang aktif</StatusBadge>
+                )}
+              </div>
+
+              {selected.reviewReason && (
+                <div className="adm-detail-box">
+                  <h3>Catatan Terakhir Admin</h3>
+                  <p>{selected.reviewReason}</p>
+                </div>
+              )}
+
+              {selected.duplicateSignals?.length > 0 && (
+                <div className="adm-banner" style={{ background: 'var(--adm-warn-bg)', color: 'var(--adm-warn-ink)' }}>
+                  <div>
+                    <strong>Sinyal duplikat (tinjauan manual, bukan sanksi otomatis):</strong>
+                    <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                      {selected.duplicateSignals.slice(0, 3).map(s => (
+                        <li key={s.id}>Percobaan duplikat ({s.signalType}) oleh "{s.attemptedName}"</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
+
+              {selected.warnings?.length > 0 && (
                 <div>
-                  <strong>Sinyal duplikat (tinjauan manual, bukan sanksi otomatis):</strong>
-                  <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
-                    {selected.duplicateSignals.slice(0, 3).map(s => (
-                      <li key={s.id}>Percobaan duplikat ({s.signalType}) oleh "{s.attemptedName}"</li>
+                  <span className="adm-cell-sub" style={{ marginBottom: 4 }}>Riwayat peringatan &amp; tindakan ({selected.warnings.length})</span>
+                  <ul className="adm-activity-list">
+                    {selected.warnings.map(w => (
+                      <li key={w.id} className="adm-activity-item">
+                        <span><strong>{w.actionType}</strong> oleh {w.adminName} — {w.reason}</span>
+                      </li>
                     ))}
                   </ul>
                 </div>
-              </div>
-            )}
+              )}
 
-            {selected.warnings?.length > 0 && (
-              <div>
-                <span className="adm-cell-sub" style={{ marginBottom: 4 }}>Riwayat peringatan &amp; tindakan ({selected.warnings.length})</span>
-                <ul className="adm-activity-list">
-                  {selected.warnings.map(w => (
-                    <li key={w.id} className="adm-activity-item">
-                      <span><strong>{w.actionType}</strong> oleh {w.adminName} — {w.reason}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+              {selected.proofAttachment && (
+                <details>
+                  <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
+                    Lihat bukti status privat (otomatis dihapus setelah keputusan)
+                  </summary>
+                  <img
+                    src={selected.proofAttachment}
+                    alt={`Bukti status ${selected.name}`}
+                    style={{ maxWidth: 320, borderRadius: 6, marginTop: 8, border: '1px solid var(--adm-border)' }}
+                  />
+                </details>
+              )}
 
-            {selected.proofAttachment && (
-              <details>
-                <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
-                  Lihat bukti status privat (otomatis dihapus setelah keputusan)
-                </summary>
-                <img
-                  src={selected.proofAttachment}
-                  alt={`Bukti status ${selected.name}`}
-                  style={{ maxWidth: 320, borderRadius: 6, marginTop: 8, border: '1px solid var(--adm-border)' }}
-                />
-              </details>
-            )}
+              {(selected.status === 'PENDING_APPROVAL' || selected.status === 'PENDING_OTP' || selected.status === 'NEEDS_REVISION') &&
+                (selected.role === 'staff' || selected.requestedRole === 'staff') &&
+                facultyServices.length > 0 && (
+                <div className="adm-field">
+                  <label>Tetapkan unit layanan fakultas saat menyetujui (opsional)</label>
+                  <select className="adm-select" value={serviceId} onChange={e => setServiceId(e.target.value)}>
+                    <option value="">— Pilih unit layanan fakultas —</option>
+                    {facultyServices.filter(s => s.active).map(s => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
-            {(selected.status === 'PENDING_APPROVAL' || selected.status === 'PENDING_OTP' || selected.status === 'NEEDS_REVISION') &&
-              (selected.role === 'staff' || selected.requestedRole === 'staff') &&
-              facultyServices.length > 0 && (
               <div className="adm-field">
-                <label>Tetapkan unit layanan fakultas saat menyetujui (opsional)</label>
-                <select className="adm-select" value={serviceId} onChange={e => setServiceId(e.target.value)}>
-                  <option value="">— Pilih unit layanan fakultas —</option>
-                  {facultyServices.filter(s => s.active).map(s => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div className="adm-field">
-              <label>Alasan keputusan / tindakan administratif (wajib)</label>
-              <input
-                className="adm-input"
-                value={reason}
-                onChange={e => setReason(e.target.value)}
-                maxLength={500}
-                placeholder="Tuliskan alasan yang jelas dan objektif…"
-              />
-              <div className="adm-row" style={{ marginTop: 6 }}>
-                {(selected.status === 'PENDING_APPROVAL' || selected.status === 'PENDING_OTP' || selected.status === 'NEEDS_REVISION') && (
-                  <>
-                    <button type="button" className="adm-btn is-primary" disabled={busy || !reason.trim()} onClick={() => doReview('approve')}>
-                      Setujui akun
-                    </button>
-                    {selected.status !== 'NEEDS_REVISION' && (
-                      <button type="button" className="adm-btn is-secondary" disabled={busy || !reason.trim()} onClick={() => doReview('request_revision')}>
-                        Minta perbaikan
+                <label>Alasan keputusan / tindakan administratif (wajib)</label>
+                <input
+                  className="adm-input"
+                  value={reason}
+                  onChange={e => setReason(e.target.value)}
+                  maxLength={500}
+                  placeholder="Tuliskan alasan yang jelas dan objektif…"
+                />
+                <div className="adm-row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+                  {(selected.status === 'PENDING_APPROVAL' || selected.status === 'PENDING_OTP' || selected.status === 'NEEDS_REVISION') && (
+                    <>
+                      <button type="button" className="adm-btn is-primary" disabled={busy || !reason.trim()} onClick={() => doReview('approve')}>
+                        Setujui akun
                       </button>
-                    )}
-                    <button type="button" className="adm-btn is-danger" disabled={busy || !reason.trim()} onClick={() => doReview('reject')}>
-                      Tolak pendaftaran
-                    </button>
-                  </>
-                )}
+                      {selected.status !== 'NEEDS_REVISION' && (
+                        <button type="button" className="adm-btn is-secondary" disabled={busy || !reason.trim()} onClick={() => doReview('request_revision')}>
+                          Minta perbaikan
+                        </button>
+                      )}
+                      <button type="button" className="adm-btn is-danger" disabled={busy || !reason.trim()} onClick={() => doReview('reject')}>
+                        Tolak pendaftaran
+                      </button>
+                    </>
+                  )}
                   {selected.status === 'ACTIVE' && (
                     <>
                       <button type="button" className="adm-btn is-secondary" disabled={busy || !reason.trim()} onClick={() => doAction('warn')}>
@@ -1558,42 +1624,34 @@ export function AdminUsersSection({
                       </button>
                     </>
                   )}
-                {(selected.status === 'SUSPENDED' || selected.status === 'REJECTED') && (
-                  <button type="button" className="adm-btn is-primary" disabled={busy || !reason.trim()} onClick={() => doAction('reactivate')}>
-                    Aktifkan kembali
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {selected.role === 'staff' && selected.status === 'ACTIVE' && facultyServices.length > 0 && (
-              <form onSubmit={doAssignService} className="adm-field">
-                <label>Penugasan unit layanan fakultas (gunakan kolom alasan di atas)</label>
-                <div className="adm-row">
-                  <select className="adm-select" value={serviceId} onChange={e => setServiceId(e.target.value)}>
-                    <option value="">— Tanpa unit layanan —</option>
-                    {facultyServices.filter(s => s.active).map(s => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                  </select>
-                  <button className="adm-btn is-secondary" disabled={busy || !reason.trim()}>
-                    Tetapkan unit layanan
-                  </button>
+                  {(selected.status === 'SUSPENDED' || selected.status === 'REJECTED') && (
+                    <button type="button" className="adm-btn is-primary" disabled={busy || !reason.trim()} onClick={() => doAction('reactivate')}>
+                      Aktifkan kembali
+                    </button>
+                  )}
                 </div>
-              </form>
-            )}
-          </div>
-        )}
+              </div>
 
-        <PaginationBar
-          page={safePage}
-          totalPages={totalPages}
-          totalItems={filtered.length}
-          onPage={setPage}
-        />
-        </>
-        )}
-      </section>
+              {selected.role === 'staff' && selected.status === 'ACTIVE' && facultyServices.length > 0 && (
+                <form onSubmit={doAssignService} className="adm-field">
+                  <label>Penugasan unit layanan fakultas (gunakan kolom alasan di atas)</label>
+                  <div className="adm-row">
+                    <select className="adm-select" value={serviceId} onChange={e => setServiceId(e.target.value)}>
+                      <option value="">— Tanpa unit layanan —</option>
+                      {facultyServices.filter(s => s.active).map(s => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                      ))}
+                    </select>
+                    <button className="adm-btn is-secondary" disabled={busy || !reason.trim()}>
+                      Tetapkan unit layanan
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   )
 }
@@ -1633,6 +1691,13 @@ export function AdminServicesSection({
     })
   }
 
+  useEffect(() => {
+    if (!selectedId) return
+    const onKey = e => { if (e.key === 'Escape' && !busy) setSelectedId(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectedId, busy])
+
   async function saveUpdate(e) {
     e.preventDefault()
     if (!selected || !edit.reason.trim() || busy) return
@@ -1644,7 +1709,12 @@ export function AdminServicesSection({
         primaryStaffId: edit.primaryStaffId || null,
         reason: edit.reason.trim(),
       })
-      if (ok) { setEdit(v => ({ ...v, reason: '' })); onFeedback(`Layanan "${edit.name}" diperbarui.`) }
+      if (ok) {
+        const updatedName = edit.name
+        setEdit(v => ({ ...v, reason: '' }))
+        setSelectedId(null)
+        onFeedback(`Layanan "${updatedName}" diperbarui.`)
+      }
     } finally { setBusy(false) }
   }
 
@@ -1657,7 +1727,12 @@ export function AdminServicesSection({
         transferToServiceId: edit.transferTo || undefined,
         reason: edit.reason.trim(),
       })
-      if (ok) { setEdit(v => ({ ...v, reason: '', transferTo: '' })); onFeedback(`Status layanan "${selected.name}" diperbarui.`) }
+      if (ok) {
+        const targetName = selected.name
+        setEdit(v => ({ ...v, reason: '', transferTo: '' }))
+        setSelectedId(null)
+        onFeedback(`Status layanan "${targetName}" diperbarui.`)
+      }
     } finally { setBusy(false) }
   }
 
@@ -1715,7 +1790,6 @@ export function AdminServicesSection({
               <tbody>
                 {facultyServices.map(svc => {
                   const staffName = activeStaff.find(s => s.id === svc.primaryStaffId)?.name || '—'
-                  const isOpen = selectedId === svc.id
                   return (
                     <tr key={svc.id}>
                       <td><strong>{svc.name}</strong></td>
@@ -1737,7 +1811,7 @@ export function AdminServicesSection({
                           className="adm-btn is-secondary is-sm"
                           onClick={() => toggleSelect(svc)}
                         >
-                          {isOpen ? 'Tutup' : 'Kelola'}
+                          Kelola
                         </button>
                       </td>
                     </tr>
@@ -1749,61 +1823,95 @@ export function AdminServicesSection({
         ) : (
           <EmptyState icon={Building2} message="Belum ada layanan fakultas terdaftar." />
         )}
+      </section>
 
-        {selected && (
-          <form onSubmit={saveUpdate} className="adm-inspector">
-            <strong style={{ fontSize: 15 }}>Kelola Layanan · {selected.name}</strong>
-            <div className="adm-form-grid">
-              <div className="adm-field">
-                <label>Nama layanan</label>
-                <input className="adm-input" value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} required />
+      {selected && (
+        <div
+          className="adm-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="adm-service-dialog-title"
+          onClick={e => { if (e.target === e.currentTarget && !busy) setSelectedId(null) }}
+        >
+          <div className="adm-modal">
+            <div className="adm-modal-head">
+              <div>
+                <h2 id="adm-service-dialog-title">Kelola Layanan · {selected.name}</h2>
+                <p>
+                  {selected.storageLocation} · {selected.activeItemCount} disimpan · {selected.pendingDepositCount} menunggu · {selected.returnedCount} selesai
+                </p>
               </div>
-              <div className="adm-field">
-                <label>Lokasi penyimpanan</label>
-                <input className="adm-input" value={edit.storageLocation} onChange={e => setEdit({ ...edit, storageLocation: e.target.value })} required />
+              <button
+                type="button"
+                className="adm-icon-btn"
+                aria-label="Tutup dialog"
+                disabled={busy}
+                onClick={() => setSelectedId(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={saveUpdate} className="adm-modal-body">
+              <div className="adm-row" style={{ gap: 6 }}>
+                <StatusBadge tone={selected.active ? 'success' : 'neutral'}>
+                  {selected.active ? 'Aktif' : 'Nonaktif'}
+                </StatusBadge>
               </div>
-              <div className="adm-field">
-                <label>Petugas penanggung jawab</label>
-                <select className="adm-select" value={edit.primaryStaffId} onChange={e => setEdit({ ...edit, primaryStaffId: e.target.value })}>
-                  <option value="">— Belum ditetapkan —</option>
-                  {activeStaff.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </div>
-              <div className="adm-field">
-                <label>Alasan perubahan (wajib)</label>
-                <input
-                  className="adm-input"
-                  value={edit.reason}
-                  onChange={e => setEdit({ ...edit, reason: e.target.value })}
-                  maxLength={500}
-                  placeholder="Contoh: Pembaruan jadwal atau rotasi petugas"
-                  required
-                />
-              </div>
-              {selected.active && selected.activeItemCount > 0 && (
-                <div className="adm-field" style={{ gridColumn: '1 / -1' }}>
-                  <label>Pindahkan {selected.activeItemCount} barang aktif ke layanan lain (wajib sebelum menonaktifkan)</label>
-                  <select className="adm-select" value={edit.transferTo} onChange={e => setEdit({ ...edit, transferTo: e.target.value })}>
-                    <option value="">— Pilih layanan tujuan —</option>
-                    {facultyServices.filter(o => o.id !== selected.id && o.active).map(o => (
-                      <option key={o.id} value={o.id}>{o.name} ({o.storageLocation})</option>
-                    ))}
+
+              <div className="adm-form-grid">
+                <div className="adm-field">
+                  <label>Nama layanan</label>
+                  <input className="adm-input" value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} required />
+                </div>
+                <div className="adm-field">
+                  <label>Lokasi penyimpanan</label>
+                  <input className="adm-input" value={edit.storageLocation} onChange={e => setEdit({ ...edit, storageLocation: e.target.value })} required />
+                </div>
+                <div className="adm-field">
+                  <label>Petugas penanggung jawab</label>
+                  <select className="adm-select" value={edit.primaryStaffId} onChange={e => setEdit({ ...edit, primaryStaffId: e.target.value })}>
+                    <option value="">— Belum ditetapkan —</option>
+                    {activeStaff.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
                 </div>
-              )}
-            </div>
-            <div className="adm-row">
-              <button className="adm-btn is-primary" disabled={busy || !edit.reason.trim()}>Simpan perubahan</button>
-              <button type="button" className="adm-btn is-secondary" disabled={busy || !edit.reason.trim()} onClick={doToggle}>
-                {selected.active ? 'Nonaktifkan layanan' : 'Aktifkan layanan'}
-              </button>
-              <button type="button" className="adm-btn is-danger" disabled={busy} onClick={doDelete}>
-                Hapus permanen
-              </button>
-            </div>
-          </form>
-        )}
-      </section>
+                <div className="adm-field">
+                  <label>Alasan perubahan (wajib)</label>
+                  <input
+                    className="adm-input"
+                    value={edit.reason}
+                    onChange={e => setEdit({ ...edit, reason: e.target.value })}
+                    maxLength={500}
+                    placeholder="Contoh: Pembaruan jadwal atau rotasi petugas"
+                    required
+                  />
+                </div>
+                {selected.active && selected.activeItemCount > 0 && (
+                  <div className="adm-field" style={{ gridColumn: '1 / -1' }}>
+                    <label>Pindahkan {selected.activeItemCount} barang aktif ke layanan lain (wajib sebelum menonaktifkan)</label>
+                    <select className="adm-select" value={edit.transferTo} onChange={e => setEdit({ ...edit, transferTo: e.target.value })}>
+                      <option value="">— Pilih layanan tujuan —</option>
+                      {facultyServices.filter(o => o.id !== selected.id && o.active).map(o => (
+                        <option key={o.id} value={o.id}>{o.name} ({o.storageLocation})</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div className="adm-row" style={{ flexWrap: 'wrap' }}>
+                <button className="adm-btn is-primary" disabled={busy || !edit.reason.trim()}>Simpan perubahan</button>
+                <button type="button" className="adm-btn is-secondary" disabled={busy || !edit.reason.trim()} onClick={doToggle}>
+                  {selected.active ? 'Nonaktifkan layanan' : 'Aktifkan layanan'}
+                </button>
+                <button type="button" className="adm-btn is-danger" disabled={busy} onClick={doDelete}>
+                  Hapus permanen
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <section className="adm-panel">
         <div className="adm-panel-head">
