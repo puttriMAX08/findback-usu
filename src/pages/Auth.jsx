@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowRight, CheckCircle2, Clock, Eye, EyeOff, KeyRound, ShieldAlert, ShieldCheck, TicketCheck } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Eye, EyeOff, KeyRound, ShieldAlert, ShieldCheck, TicketCheck } from 'lucide-react'
 import { Artwork } from '../assets/Artwork'
 import PhotoInput from '../components/PhotoInput'
 
@@ -180,9 +180,15 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
           <label>Email atau nomor identitas<input name="login" required /></label>
           <label>Keterangan pendukung (opsional)<textarea name="note" rows={2} maxLength={400} placeholder="Contoh: Lupa sandi setelah ganti perangkat" /></label>
           <button className="btn primary-access" disabled={busy}>{busy ? 'Mengirim…' : 'Ajukan pemulihan ke Admin'} <ArrowRight size={17} /></button>
-          <div className="access-links">
-            <button type="button" className="link-btn" onClick={() => setStep('reset')}>Sudah menerima kode reset dari Admin?</button>
-            <button type="button" className="link-btn" onClick={() => setStep('form')}>Kembali ke Masuk</button>
+          <div className="access-help">
+            <div className="access-help-row">
+              <button type="button" className="link-chip" onClick={() => setStep('reset')}>
+                <TicketCheck size={14} aria-hidden="true" /> Sudah menerima kode reset dari Admin?
+              </button>
+              <button type="button" className="link-chip" onClick={() => setStep('form')}>
+                <ArrowLeft size={14} aria-hidden="true" /> Kembali ke Masuk
+              </button>
+            </div>
           </div>
         </form>
       ) : !register && step === 'reset' ? (

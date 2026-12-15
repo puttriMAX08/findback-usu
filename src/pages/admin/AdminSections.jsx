@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { PageHeader, StatusBadge, EmptyState, PaginationBar } from '../../components/admin/AdminPrimitives'
 import PhotoModeration from '../../components/PhotoModeration'
+import { BrowserAlertToggle } from '../../components/LiveAlerts'
 
 const STATUS_LABELS = {
   PENDING_APPROVAL: 'Menunggu verifikasi',
@@ -2293,14 +2294,17 @@ export function AdminNotificationsSection({
         title="Notifikasi Administratif"
         subtitle="Pantau pendaftaran baru, eskalasi mediasi, pengaduan, dan aktivitas operasional langsung dari Dashboard Admin."
         action={
-          <button
-            type="button"
-            className="adm-btn is-secondary"
-            disabled={busy || unreadNotices === 0}
-            onClick={markAll}
-          >
-            <CheckCircle2 size={14} /> {busy ? 'Menandai…' : `Tandai semua dibaca${unreadNotices > 0 ? ` (${unreadNotices})` : ''}`}
-          </button>
+          <div className="adm-row" style={{ flexWrap: 'wrap' }}>
+            <BrowserAlertToggle compact />
+            <button
+              type="button"
+              className="adm-btn is-secondary"
+              disabled={busy || unreadNotices === 0}
+              onClick={markAll}
+            >
+              <CheckCircle2 size={14} /> {busy ? 'Menandai…' : `Tandai semua dibaca${unreadNotices > 0 ? ` (${unreadNotices})` : ''}`}
+            </button>
+          </div>
         }
       />
 

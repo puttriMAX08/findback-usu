@@ -6,6 +6,7 @@ import ItemCard from '../components/ItemCard'
 import ReportActions from '../components/ReportActions'
 import PhotoInput from '../components/PhotoInput'
 import { ProgressStepper, TrackingBadge } from '../components/TrackingWidgets'
+import { BrowserAlertToggle } from '../components/LiveAlerts'
 
 function Thumb({ item }) {
   if (!item) return null
@@ -573,11 +574,14 @@ export function Notifications({ role, items = [], notices = [], unreadNotices = 
                 : 'Semua pemberitahuan telah dibaca'}
             </p>
           </div>
-          {unreadNotices > 0 && (
-            <button type="button" className="msg-action-btn" onClick={markNotificationsRead}>
-              Tandai semua dibaca
-            </button>
-          )}
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <BrowserAlertToggle />
+            {unreadNotices > 0 && (
+              <button type="button" className="msg-action-btn" onClick={markNotificationsRead}>
+                Tandai semua dibaca
+              </button>
+            )}
+          </div>
         </header>
 
         <div className="ntf-filter-bar" role="group" aria-label="Filter notifikasi">

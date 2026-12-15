@@ -3,6 +3,7 @@ import { useBackend } from './hooks/useBackend'
 import { Link, Routes, Route, useLocation } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { Navbar, MobileBottomNav } from './components/Layout'
+import LiveAlerts from './components/LiveAlerts'
 
 import { Breadcrumb, Footer } from './components/PageFrame'
 import Home from './pages/Home'
@@ -39,6 +40,7 @@ export default function App() {
     return (
       <>
       {p.processing && <ActionProgress />}
+      <LiveAlerts {...p} />
       <Routes>
         <Route path="/notifikasi" element={<Admin initialSection="notifications" {...p} />} />
         <Route path="/admin/*" element={<Admin {...p} />} />
@@ -51,6 +53,7 @@ export default function App() {
   return (
     <>
       {p.processing && <ActionProgress />}
+      <LiveAlerts {...p} />
       <Navbar {...p} />
       <main className="wrap">
         <Breadcrumb role={role}/>
