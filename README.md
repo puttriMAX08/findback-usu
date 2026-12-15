@@ -210,7 +210,7 @@ Panduan interaktif lengkap juga tersedia langsung di dalam website pada menu **P
    - Setelah klaim disetujui final, pemilik dan penyimpan bertemu langsung.
    - Pemilik menekan konfirmasi penerimaan untuk memperoleh **kode pengambilan**, lalu penyimpan memasukkan kode tersebut pada halaman **Serah Terima** (`/serah-terima/:id`). Status barang berubah menjadi **Dikembalikan**.
 7. **Mengaktifkan Alert Web Langsung**:
-   - Buka halaman **Notifikasi** (`/notifikasi` atau menu **Notifikasi** di Admin), klik **Aktifkan Alert Browser**, lalu izinkan notifikasi pada popup browser. Gunakan tombol **Tes Alert** untuk memastikan popup dan suara alert bekerja.
+   - Buka halaman **Notifikasi** (`/notifikasi` atau menu **Notifikasi** di Admin), klik **Aktifkan Alert Browser**, lalu izinkan notifikasi pada popup browser agar pemberitahuan baru tampil otomatis sebagai popup dan notifikasi sistem.
 
 ---
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell, BellRing, X, ArrowUpRight, Volume2 } from 'lucide-react'
+import { Bell, BellRing, X, ArrowUpRight } from 'lucide-react'
 
 const BASE_TITLE = 'FindBack Fasilkom-TI'
 const TEST_EVENT = 'findback:test-alert'
@@ -83,19 +83,9 @@ export function BrowserAlertToggle({ compact = false }) {
 
   if (permission === 'granted') {
     return (
-      <div className="wb-alert-ctrl">
-        <span className="wb-alert-pill is-on">
-          <BellRing size={13} /> Alert browser aktif
-        </span>
-        <button
-          type="button"
-          className={compact ? 'adm-btn is-secondary is-sm' : 'msg-action-btn'}
-          onClick={triggerTestWebAlert}
-          title="Coba tampilkan notifikasi popup browser dan suara alert"
-        >
-          <Volume2 size={13} /> Tes Alert
-        </button>
-      </div>
+      <span className="wb-alert-pill is-on">
+        <BellRing size={13} /> Alert browser aktif
+      </span>
     )
   }
 
