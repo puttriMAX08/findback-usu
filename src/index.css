@@ -446,9 +446,9 @@ footer .wrap{gap:20px}
   flex: 1;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 36px 0 0;
+  justify-content: center;
+  gap: 28px;
+  padding: 32px 0;
 }
 .access-shell.is-register .access-art {
   display: block;
@@ -574,10 +574,92 @@ footer .wrap{gap:20px}
   .access-actions .btn { width: 100%; }
 }
 
-/* M1B — Tautan pemulihan & sengketa di halaman Masuk */
-.access-links { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 14px; }
-.link-btn { background: none; border: 0; padding: 0; color: var(--accent, #5eead4); font-size: 0.85rem; cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
-.link-btn:hover { opacity: 0.85; }
+/* M1B — Tautan pemulihan, sengketa, & ajakan daftar/masuk yang terpisah jelas */
+.access-help {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.access-help-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-alt);
+  color: #1d4ed8;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.link-chip:hover {
+  border-color: #1d4ed8;
+  background: rgba(29, 78, 216, 0.06);
+  color: #1e40af;
+}
+.link-subtle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+}
+.link-subtle:hover {
+  color: #1d4ed8;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.access-switch-box {
+  margin-top: 18px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-alt);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.87rem;
+  color: var(--muted);
+}
+.access-switch-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  background: rgba(29, 78, 216, 0.1);
+  color: #1d4ed8;
+  font-weight: 700;
+  font-size: 0.85rem;
+  text-decoration: none;
+  transition: background 0.15s, color 0.15s;
+}
+.access-switch-cta:hover {
+  background: rgba(29, 78, 216, 0.16);
+  color: #1e40af;
+}
+:root[data-theme=dark] .link-chip { color: #60a5fa; border-color: var(--line); }
+:root[data-theme=dark] .link-chip:hover { border-color: #60a5fa; background: rgba(96, 165, 250, 0.12); color: #93c5fd; }
+:root[data-theme=dark] .link-subtle:hover { color: #60a5fa; }
+:root[data-theme=dark] .access-switch-cta { background: rgba(96, 165, 250, 0.14); color: #60a5fa; }
+:root[data-theme=dark] .access-switch-cta:hover { background: rgba(96, 165, 250, 0.22); color: #93c5fd; }
 
 /* Feedback for foreground operations, independent of background polling. */
 .fb-progress, .fb-initial, .fb-inline-loading {
