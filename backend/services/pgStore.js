@@ -85,12 +85,24 @@ async function withPgRetry(fn, retries = 2) {
   }
 }
 
+function cleanPgUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl)
+    u.searchParams.delete('sslmode')
+    u.searchParams.delete('uselibpqcompat')
+    return u.toString()
+  } catch {
+    return rawUrl
+  }
+}
+
 function createPool(connectionString) {
   readServerConfig()
-  const url = connectionString || process.env.DATABASE_URL
-  if (!url) {
+  const rawUrl = connectionString || process.env.DATABASE_URL
+  if (!rawUrl) {
     throw new Error('DATABASE_URL belum diatur. Isi DATABASE_URL di backend/.env atau Environment Variables Vercel.')
   }
+  const url = cleanPgUrl(rawUrl)
   const isLocal = /localhost|127\.0\.0\.1/i.test(url)
   const pool = new pg.Pool({
     connectionString: url,

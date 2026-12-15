@@ -14,5 +14,8 @@ export function handleError(error, req, res, next) {
     return res.status(503).json({ error: 'Kuota database Neon PostgreSQL habis. Periksa dashboard Neon atau ganti DATABASE_URL di backend/.env.' })
   }
   const status = error.status >= 400 && error.status < 500 ? error.status : 500
+  if (status === 500) {
+    console.error('[API 500]', req.method, req.originalUrl, error?.code || '', error?.message || error)
+  }
   res.status(status).json({ error: status === 500 ? 'Terjadi kesalahan pada server.' : error.message })
 }

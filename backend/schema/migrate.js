@@ -27,9 +27,21 @@ const files = [
   '011_persist_workflow_requests.sql',
 ]
 
-const isLocal = /localhost|127\.0\.0\.1/i.test(process.env.DATABASE_URL)
+function cleanPgUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl)
+    u.searchParams.delete('sslmode')
+    u.searchParams.delete('uselibpqcompat')
+    return u.toString()
+  } catch {
+    return rawUrl
+  }
+}
+
+const pgUrl = cleanPgUrl(process.env.DATABASE_URL)
+const isLocal = /localhost|127\.0\.0\.1/i.test(pgUrl)
 const client = new pg.Client({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: pgUrl,
   ssl: isLocal ? false : { rejectUnauthorized: false },
 })
 await client.connect()
