@@ -11,7 +11,8 @@ export function handleError(error, req, res, next) {
     return res.status(413).json({ error: 'Data permintaan terlalu besar.' })
   }
   if (error.code === '53000' || /exceeded the quota/i.test(String(error.message || ''))) {
-    return res.status(503).json({ error: 'Kuota database Neon PostgreSQL habis. Periksa dashboard Neon atau ganti DATABASE_URL di backend/.env.' })
+    console.error('[API 503 quota]', req.method, req.originalUrl, error?.code || '', error?.message || error)
+    return res.status(503).json({ error: 'Kuota database habis. Pastikan DATABASE_URL di Vercel mengarah ke database yang masih aktif (cek /api/health).', detail: String(error.message || '') })
   }
   const status = error.status >= 400 && error.status < 500 ? error.status : 500
   if (status === 500) {
