@@ -108,6 +108,38 @@ export function BrowserAlertToggle({ compact = false }) {
   )
 }
 
+function resolveNoticePath(n, role) {
+  const rawPath = typeof n?.internalPath === 'string' ? n.internalPath : ''
+  const txt = String(n?.text || '').toLowerCase()
+  const ev = String(n?.eventType || '')
+
+  if (role === 'admin') {
+    if (rawPath.startsWith('/admin/pengguna')) {
+      const tab = rawPath.includes('pemulihan=') ? 'recovery' : rawPath.includes('perubahan=') ? 'changes' : 'pending'
+      return `/admin?bagian=users&tab=${tab}`
+    }
+    if (rawPath.startsWith('/admin/pengaduan') || txt.includes('pengaduan') || txt.includes('sengketa identitas')) {
+      return '/admin?bagian=complaints'
+    }
+    if (ev.includes('registration') || txt.includes('pendaftaran') || txt.includes('pemulihan') || txt.includes('perubahan data')) {
+      return '/admin?bagian=users&tab=pending'
+    }
+    if (ev.includes('dispute') || txt.includes('mediasi') || txt.includes('bersaing') || txt.includes('keberatan') || txt.includes('komunikasi kasus')) {
+      return n?.item ? `/admin?mediasi=${n.item}` : '/admin?bagian=mediation'
+    }
+    if (n?.item) {
+      return `/admin?bagian=reports&laporan=${n.item}`
+    }
+    return '/admin?bagian=notifications'
+  }
+
+  if (rawPath && rawPath.startsWith('/') && !rawPath.startsWith('/admin')) {
+    return rawPath
+  }
+  if (n?.item) return `/barang/${n.item}`
+  return '/notifikasi'
+}
+
 export default function LiveAlerts({
   user,
   role,
@@ -184,9 +216,7 @@ export default function LiveAlerts({
     playAlertChime()
 
     for (const n of freshUnread.slice(0, 3)) {
-      const targetPath = role === 'admin'
-        ? '/admin?bagian=notifications'
-        : (n.internalPath || (n.item ? `/barang/${n.item}` : '/notifikasi'))
+      const targetPath = resolveNoticePath(n, role)
       const toast = {
         key: n._key,
         title: 'Pemberitahuan Baru',
@@ -197,7 +227,7 @@ export default function LiveAlerts({
       pushToast(toast)
       showBrowserNotification('FindBack Fasilkom-TI', toast.text, () => {
         if (toast.noticeId != null && markNotificationsRead) {
-          markNotificationsRead(toast.noticeId)
+          void markNotificationsRead(toast.noticeId)
         }
         navigate(toast.path)
       })
@@ -221,11 +251,12 @@ export default function LiveAlerts({
                 type="button"
                 className="wb-toast-open"
                 onClick={() => {
+                  const dest = t.path || (role === 'admin' ? '/admin?bagian=notifications' : '/notifikasi')
                   setToasts(prev => prev.filter(x => x.key !== t.key))
+                  navigate(dest)
                   if (t.noticeId != null && markNotificationsRead) {
-                    markNotificationsRead(t.noticeId)
+                    void markNotificationsRead(t.noticeId)
                   }
-                  navigate(t.path)
                 }}
               >
                 Buka <ArrowUpRight size={13} />

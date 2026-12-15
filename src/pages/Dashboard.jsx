@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Need } from '../components/Layout'
 import AdminShell from '../components/admin/AdminShell'
@@ -31,10 +31,28 @@ export function Admin({
 }) {
   const [params, setParams] = useSearchParams()
   const evidenceId = Number(params.get('mediasi'))
-  const [section, setSection] = useState(evidenceId ? 'mediation' : initialSection)
-  const [usersTabHint, setUsersTabHint] = useState('pending')
-  const [reportHint, setReportHint] = useState(null)
+  const bagianParam = params.get('bagian') || ''
+  const reportParam = Number(params.get('laporan')) || null
+  const usersTabParam = params.get('tab') || ''
+  const VALID_SECTIONS = ['overview', 'notifications', 'reports', 'mediation', 'complaints', 'users', 'services', 'audit', 'settings']
+  const [section, setSection] = useState(
+    evidenceId ? 'mediation' : VALID_SECTIONS.includes(bagianParam) ? bagianParam : initialSection,
+  )
+  const [usersTabHint, setUsersTabHint] = useState(usersTabParam || 'pending')
+  const [reportHint, setReportHint] = useState(reportParam)
   const [feedback, setFeedback] = useState('')
+
+  useEffect(() => {
+    if (evidenceId) {
+      setSection('mediation')
+      return
+    }
+    if (VALID_SECTIONS.includes(bagianParam)) {
+      setSection(bagianParam)
+      if (bagianParam === 'reports' && reportParam) setReportHint(reportParam)
+      if (bagianParam === 'users' && usersTabParam) setUsersTabHint(usersTabParam)
+    }
+  }, [evidenceId, bagianParam, reportParam, usersTabParam])
 
   const mediationCount = items.filter(
     i => !i.inArchive && (i.arbitration || i.claims.some(c => c.appeal) || i.handoverHeld),
@@ -47,7 +65,9 @@ export function Admin({
   const pendingAccountsCount = registrations.filter(r => r.status === 'PENDING_APPROVAL' || r.status === 'PENDING_OTP').length
 
   function navigateSection(nextSection, hint) {
-    if (evidenceId && nextSection !== 'mediation') setParams({}, { replace: true })
+    if (bagianParam || reportParam || usersTabParam || (evidenceId && nextSection !== 'mediation')) {
+      setParams({}, { replace: true })
+    }
     if (nextSection === 'users' && hint) setUsersTabHint(hint)
     setReportHint(nextSection === 'reports' ? hint : null)
     setSection(nextSection)
