@@ -929,3 +929,87 @@ button[data-fb-loading]:not(:has(.chat-spinner)) > svg:only-of-type { display: n
     width: auto;
   }
 }
+
+/* ==========================================================================
+   Reusable Pagination (.fb-pagination)
+   ========================================================================== */
+.fb-pagination {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.fb-pagination-info {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.fb-pagination-info strong {
+  color: var(--deep);
+}
+.fb-pagination-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fb-page-numbers {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fb-page-btn,
+.fb-page-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--deep);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.fb-page-num {
+  min-width: 34px;
+  padding: 0 8px;
+}
+.fb-page-btn:hover:not(:disabled),
+.fb-page-num:hover:not(.is-active) {
+  background: var(--soft);
+  border-color: var(--green);
+}
+.fb-page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.fb-page-num.is-active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+.fb-page-ellipsis {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+@media (max-width: 600px) {
+  .fb-pagination {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .fb-pagination-controls {
+    justify-content: center;
+  }
+  .fb-page-nav-text {
+    display: none;
+  }
+}

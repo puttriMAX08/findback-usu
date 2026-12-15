@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ArrowDown, ArrowRight, Search, SlidersHorizontal, SearchX, HandHeart, MapPin } from 'lucide-react'
 import ItemCard from '../components/ItemCard'
 import DateInput from '../components/DateInput'
+import Pagination, { usePagination } from '../components/Pagination'
 import { Artwork } from '../assets/Artwork'
 import { useCatalog } from '../hooks/useCatalog'
 
@@ -11,6 +12,8 @@ export default function Home({ items, role, catalog }) {
   const [archive,setArchive]=useState(false)
   const go = (t) => role === 'admin' ? '/admin' : !role ? '/masuk?next=' + encodeURIComponent('/lapor/' + t) : '/lapor/' + t
   const { list, pending, error } = useCatalog(items, { q, type, cat, date, area, archive })
+  const filterKey = `${q}|${type}|${cat}|${date}|${area}|${archive}`
+  const paging = usePagination(list, 9, filterKey)
   const areas = [['', 'Semua'], ...catalog.areas.map(a => [a.id, a.label]), ['lainnya', 'Lainnya']]
   const tabs = [['','Semua'],['hilang','Hilang'],['temuan','Temuan']]
   return <>
@@ -35,7 +38,18 @@ export default function Home({ items, role, catalog }) {
       {areas.map(([value,label])=><option key={value} value={value}>{value ? label : 'Semua area Fasilkom-TI'}</option>)}
     </select></div>
     {error ? <p className="box" role="alert">{error}</p> : pending && !list.length ?
-      <p className="box fb-inline-loading" role="status">Memuat daftar barang.</p> : list.length ? <div className="grid" aria-busy={pending}>{list.map(i=><ItemCard key={i.id} item={i}/>)}</div> : <div className="box empty"><Search/><h3>Tidak ada laporan yang cocok</h3><button className="btn alt" onClick={()=>{setType('');setCat('');setQ('');setDate('');setArea('')}}>Hapus filter</button></div>}
+      <p className="box fb-inline-loading" role="status">Memuat daftar barang.</p> : list.length ? <>
+        <div className="grid" aria-busy={pending}>{paging.pagedItems.map(i=><ItemCard key={i.id} item={i}/>)}</div>
+        <Pagination
+          page={paging.page}
+          totalPages={paging.totalPages}
+          totalItems={paging.totalItems}
+          pageSize={paging.pageSize}
+          onPage={paging.setPage}
+          label="laporan"
+          scrollTargetId="laporan"
+        />
+      </> : <div className="box empty"><Search/><h3>Tidak ada laporan yang cocok</h3><button className="btn alt" onClick={()=>{setType('');setCat('');setQ('');setDate('');setArea('')}}>Hapus filter</button></div>}
     </section>
   </>
 }

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { CatIcon, Need } from '../components/Layout'
 import { TrackingBadge } from '../components/TrackingWidgets'
+import Pagination, { usePagination } from '../components/Pagination'
 
 function Thumb({ item }) {
   return (
@@ -69,6 +70,11 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
     const q = query.trim().toLowerCase()
     return `${i.name} ${i.id} ${i.loc} ${i.cat}`.toLowerCase().includes(q)
   })
+
+  const depositsPaging = usePagination(filteredDeposits, 6, `${tab}|${query}`)
+  const invPaging = usePagination(invList, 8, `${tab}|${invFilter}|${query}`)
+  const claimsPaging = usePagination(claimCases, 8, tab)
+  const pickupPaging = usePagination(pickupItems, 8, tab)
 
   async function handleReceive(event, item) {
     event.preventDefault()
@@ -272,48 +278,55 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
                 />
               </div>
             </div>
-            {filteredDeposits.length > 0 ? filteredDeposits.map(item => (
-              <article key={item.id} className="stf-item-card">
-                <div className="stf-item-top">
-                  <Thumb item={item} />
-                  <div className="ntf-row-body">
-                    <div className="ntf-row-top">
-                      <Link to={`/barang/${item.id}`} className="ntf-row-title" style={{ textDecoration: 'none' }}>{item.name}</Link>
-                      <TrackingBadge tone="warning">Menunggu penerimaan</TrackingBadge>
+            {filteredDeposits.length > 0 ? (
+              <>
+                {depositsPaging.pagedItems.map(item => (
+                  <article key={item.id} className="stf-item-card">
+                    <div className="stf-item-top">
+                      <Thumb item={item} />
+                      <div className="ntf-row-body">
+                        <div className="ntf-row-top">
+                          <Link to={`/barang/${item.id}`} className="ntf-row-title" style={{ textDecoration: 'none' }}>{item.name}</Link>
+                          <TrackingBadge tone="warning">Menunggu penerimaan</TrackingBadge>
+                        </div>
+                        <p className="ntf-row-desc">#{item.id} · {item.cat} · {item.loc} · {item.dateLabel || item.date}</p>
+                      </div>
                     </div>
-                    <p className="ntf-row-desc">#{item.id} · {item.cat} · {item.loc} · {item.dateLabel || item.date}</p>
-                  </div>
+                    <form className="stf-receive-form" onSubmit={e => handleReceive(e, item)}>
+                      {item.depositExpired && <p className="note">Kode penitipan kedaluwarsa. Penemu perlu membuat permintaan baru.</p>}
+                      {!item.depositExpired && item.depositLocked && <p className="note">Kode penitipan terkunci. Penemu perlu membuat permintaan baru.</p>}
+                      <input
+                        name="code"
+                        className="msg-compose-input"
+                        inputMode="numeric"
+                        pattern="[0-9]{6}"
+                        maxLength={6}
+                        placeholder="Kode penitipan 6 digit"
+                        aria-label={`Kode penitipan ${item.name}`}
+                        required
+                      />
+                      <select name="storage" className="msg-compose-input" aria-label="Lokasi penyimpanan internal">
+                        <option value="">Lokasi simpan default unit</option>
+                        {(catalog?.storageLocations || []).map(loc => <option key={loc} value={loc}>{loc}</option>)}
+                      </select>
+                      <input
+                        name="conditionNote"
+                        className="msg-compose-input"
+                        maxLength={200}
+                        placeholder="Kondisi fisik awal (opsional)"
+                      />
+                      <div className="row" style={{ gap: 6 }}>
+                        <button className="msg-action-btn is-primary" disabled={busy || item.depositExpired || item.depositLocked}>Terima Titipan</button>
+                        <button type="button" className="msg-action-btn" disabled={busy} onClick={() => handleRejectDeposit(item)}>Tolak</button>
+                      </div>
+                    </form>
+                  </article>
+                ))}
+                <div style={{ padding: '0 14px 12px' }}>
+                  <Pagination page={depositsPaging.page} totalPages={depositsPaging.totalPages} totalItems={depositsPaging.totalItems} pageSize={depositsPaging.pageSize} onPage={depositsPaging.setPage} label="permintaan penitipan" />
                 </div>
-                <form className="stf-receive-form" onSubmit={e => handleReceive(e, item)}>
-                  {item.depositExpired && <p className="note">Kode penitipan kedaluwarsa. Penemu perlu membuat permintaan baru.</p>}
-                  {!item.depositExpired && item.depositLocked && <p className="note">Kode penitipan terkunci. Penemu perlu membuat permintaan baru.</p>}
-                  <input
-                    name="code"
-                    className="msg-compose-input"
-                    inputMode="numeric"
-                    pattern="[0-9]{6}"
-                    maxLength={6}
-                    placeholder="Kode penitipan 6 digit"
-                    aria-label={`Kode penitipan ${item.name}`}
-                    required
-                  />
-                  <select name="storage" className="msg-compose-input" aria-label="Lokasi penyimpanan internal">
-                    <option value="">Lokasi simpan default unit</option>
-                    {(catalog?.storageLocations || []).map(loc => <option key={loc} value={loc}>{loc}</option>)}
-                  </select>
-                  <input
-                    name="conditionNote"
-                    className="msg-compose-input"
-                    maxLength={200}
-                    placeholder="Kondisi fisik awal (opsional)"
-                  />
-                  <div className="row" style={{ gap: 6 }}>
-                    <button className="msg-action-btn is-primary" disabled={busy || item.depositExpired || item.depositLocked}>Terima Titipan</button>
-                    <button type="button" className="msg-action-btn" disabled={busy} onClick={() => handleRejectDeposit(item)}>Tolak</button>
-                  </div>
-                </form>
-              </article>
-            )) : (
+              </>
+            ) : (
               <div className="msg-empty">
                 <PackageCheck size={26} />
                 <h3>Tidak ada permintaan penitipan menunggu</h3>
@@ -354,88 +367,95 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
               </div>
             </div>
 
-            {invList.length > 0 ? invList.map(item => {
-              const rs = item.tracking?.reportStatus || { label: item.status, tone: 'info' }
-              return (
-                <article key={item.id} className="stf-item-card">
-                  <div className="stf-item-top">
-                    <Thumb item={item} />
-                    <div className="ntf-row-body">
-                      <div className="ntf-row-top">
-                        <Link to={`/barang/${item.id}`} className="ntf-row-title" style={{ textDecoration: 'none' }}>{item.name}</Link>
-                        <TrackingBadge tone={rs.tone}>{rs.label}</TrackingBadge>
-                        {item.physicalCheckRequired && <TrackingBadge tone="warning">Perlu cek fisik</TrackingBadge>}
-                        {item.handoverHeld && <TrackingBadge tone="danger">Ditahan</TrackingBadge>}
+            {invList.length > 0 ? (
+              <>
+                {invPaging.pagedItems.map(item => {
+                  const rs = item.tracking?.reportStatus || { label: item.status, tone: 'info' }
+                  return (
+                    <article key={item.id} className="stf-item-card">
+                      <div className="stf-item-top">
+                        <Thumb item={item} />
+                        <div className="ntf-row-body">
+                          <div className="ntf-row-top">
+                            <Link to={`/barang/${item.id}`} className="ntf-row-title" style={{ textDecoration: 'none' }}>{item.name}</Link>
+                            <TrackingBadge tone={rs.tone}>{rs.label}</TrackingBadge>
+                            {item.physicalCheckRequired && <TrackingBadge tone="warning">Perlu cek fisik</TrackingBadge>}
+                            {item.handoverHeld && <TrackingBadge tone="danger">Ditahan</TrackingBadge>}
+                          </div>
+                          <p className="ntf-row-desc">
+                            #{item.id} · {item.cat} · Simpan: <strong>{item.storage || 'Pos layanan fakultas'}</strong>
+                          </p>
+                          {item.physicalCheckNote && <span className="ntf-row-time">Catatan fisik: {item.physicalCheckNote}</span>}
+                        </div>
+                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                          <Link className="msg-action-btn" to={`/barang/${item.id}`}>Detail</Link>
+                          {!item.returned && (
+                            <>
+                              <button
+                                type="button"
+                                className="msg-action-btn"
+                                onClick={() => { setStorageTargetId(storageTargetId === item.id ? null : item.id); setStorageLoc(item.storage || '') }}
+                              >
+                                <Building2 size={13} /> Lokasi
+                              </button>
+                              <button
+                                type="button"
+                                className="msg-action-btn"
+                                onClick={() => { setCheckTargetId(checkTargetId === item.id ? null : item.id); setCheckOutcome('available'); setCheckNote('') }}
+                              >
+                                <ClipboardCheck size={13} /> Cek Fisik / Insiden
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
-                      <p className="ntf-row-desc">
-                        #{item.id} · {item.cat} · Simpan: <strong>{item.storage || 'Pos layanan fakultas'}</strong>
-                      </p>
-                      {item.physicalCheckNote && <span className="ntf-row-time">Catatan fisik: {item.physicalCheckNote}</span>}
-                    </div>
-                    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                      <Link className="msg-action-btn" to={`/barang/${item.id}`}>Detail</Link>
-                      {!item.returned && (
-                        <>
-                          <button
-                            type="button"
-                            className="msg-action-btn"
-                            onClick={() => { setStorageTargetId(storageTargetId === item.id ? null : item.id); setStorageLoc(item.storage || '') }}
-                          >
-                            <Building2 size={13} /> Lokasi
-                          </button>
-                          <button
-                            type="button"
-                            className="msg-action-btn"
-                            onClick={() => { setCheckTargetId(checkTargetId === item.id ? null : item.id); setCheckOutcome('available'); setCheckNote('') }}
-                          >
-                            <ClipboardCheck size={13} /> Cek Fisik / Insiden
-                          </button>
-                        </>
+
+                      {storageTargetId === item.id && (
+                        <form className="stf-inline-box" onSubmit={e => handleStorageUpdate(e, item)}>
+                          <input
+                            className="msg-compose-input"
+                            value={storageLoc}
+                            onChange={e => setStorageLoc(e.target.value)}
+                            placeholder="Lokasi penyimpanan internal baru (mis. Lemari A2 Pos Satpam)"
+                            maxLength={160}
+                            required
+                          />
+                          <button className="msg-action-btn is-primary" disabled={busy}>Simpan Lokasi</button>
+                        </form>
                       )}
-                    </div>
-                  </div>
 
-                  {storageTargetId === item.id && (
-                    <form className="stf-inline-box" onSubmit={e => handleStorageUpdate(e, item)}>
-                      <input
-                        className="msg-compose-input"
-                        value={storageLoc}
-                        onChange={e => setStorageLoc(e.target.value)}
-                        placeholder="Lokasi penyimpanan internal baru (mis. Lemari A2 Pos Satpam)"
-                        maxLength={160}
-                        required
-                      />
-                      <button className="msg-action-btn is-primary" disabled={busy}>Simpan Lokasi</button>
-                    </form>
-                  )}
-
-                  {checkTargetId === item.id && (
-                    <form className="stf-inline-box" onSubmit={e => handlePhysicalCheck(e, item)}>
-                      <select
-                        className="msg-compose-input"
-                        value={checkOutcome}
-                        onChange={e => setCheckOutcome(e.target.value)}
-                        aria-label="Hasil pemeriksaan fisik"
-                      >
-                        <option value="available">Barang masih tersedia &amp; kondisi baik</option>
-                        <option value="condition_changed">Kondisi fisik berubah (masih tersedia)</option>
-                        <option value="damaged">Insiden: Barang rusak (tahan &amp; lapor Admin)</option>
-                        <option value="missing">Insiden: Barang tidak ditemukan (tahan &amp; lapor Admin)</option>
-                      </select>
-                      <input
-                        className="msg-compose-input"
-                        value={checkNote}
-                        onChange={e => setCheckNote(e.target.value)}
-                        placeholder={checkOutcome === 'damaged' || checkOutcome === 'missing' ? 'Kronologi insiden (wajib)' : 'Catatan pemeriksaan (opsional)'}
-                        maxLength={500}
-                        required={checkOutcome === 'damaged' || checkOutcome === 'missing'}
-                      />
-                      <button className="msg-action-btn is-primary" disabled={busy}>Catat Pemeriksaan</button>
-                    </form>
-                  )}
-                </article>
-              )
-            }) : (
+                      {checkTargetId === item.id && (
+                        <form className="stf-inline-box" onSubmit={e => handlePhysicalCheck(e, item)}>
+                          <select
+                            className="msg-compose-input"
+                            value={checkOutcome}
+                            onChange={e => setCheckOutcome(e.target.value)}
+                            aria-label="Hasil pemeriksaan fisik"
+                          >
+                            <option value="available">Barang masih tersedia &amp; kondisi baik</option>
+                            <option value="condition_changed">Kondisi fisik berubah (masih tersedia)</option>
+                            <option value="damaged">Insiden: Barang rusak (tahan &amp; lapor Admin)</option>
+                            <option value="missing">Insiden: Barang tidak ditemukan (tahan &amp; lapor Admin)</option>
+                          </select>
+                          <input
+                            className="msg-compose-input"
+                            value={checkNote}
+                            onChange={e => setCheckNote(e.target.value)}
+                            placeholder={checkOutcome === 'damaged' || checkOutcome === 'missing' ? 'Kronologi insiden (wajib)' : 'Catatan pemeriksaan (opsional)'}
+                            maxLength={500}
+                            required={checkOutcome === 'damaged' || checkOutcome === 'missing'}
+                          />
+                          <button className="msg-action-btn is-primary" disabled={busy}>Catat Pemeriksaan</button>
+                        </form>
+                      )}
+                    </article>
+                  )
+                })}
+                <div style={{ padding: '0 14px 12px' }}>
+                  <Pagination page={invPaging.page} totalPages={invPaging.totalPages} totalItems={invPaging.totalItems} pageSize={invPaging.pageSize} onPage={invPaging.setPage} label="barang" />
+                </div>
+              </>
+            ) : (
               <div className="msg-empty">
                 <Wrench size={24} />
                 <h3>Tidak ada barang pada daftar ini</h3>
@@ -452,28 +472,35 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
               <span>Klaim Masuk pada Inventaris Unit</span>
               <span>{claimCases.length} klaim aktif</span>
             </div>
-            {claimCases.length > 0 ? claimCases.map(({ item, claim, idx }) => (
-              <article key={claim.id} className="ntf-row">
-                <Thumb item={item} />
-                <div className="ntf-row-body">
-                  <div className="ntf-row-top">
-                    <span className="ntf-row-title">{item.name} · Berkas #{idx + 1}</span>
-                    <TrackingBadge tone={claim.claimStatus?.tone || 'info'}>
-                      {claim.claimStatus?.label || claim.state}
-                    </TrackingBadge>
-                    {item.arbitration && <TrackingBadge tone="warning"><Scale size={11} /> Mediasi Admin</TrackingBadge>}
-                  </div>
-                  <p className="ntf-row-desc">
-                    {item.arbitration
-                      ? 'Persaingan klaim sedang dimediasi Admin. Petugas dapat membantu informasi fisik tanpa memutus sepihak.'
-                      : 'Klaim tunggal menunggu pemeriksaan bukti kepemilikan oleh petugas.'}
-                  </p>
+            {claimCases.length > 0 ? (
+              <>
+                {claimsPaging.pagedItems.map(({ item, claim, idx }) => (
+                  <article key={claim.id} className="ntf-row">
+                    <Thumb item={item} />
+                    <div className="ntf-row-body">
+                      <div className="ntf-row-top">
+                        <span className="ntf-row-title">{item.name} · Berkas #{idx + 1}</span>
+                        <TrackingBadge tone={claim.claimStatus?.tone || 'info'}>
+                          {claim.claimStatus?.label || claim.state}
+                        </TrackingBadge>
+                        {item.arbitration && <TrackingBadge tone="warning"><Scale size={11} /> Mediasi Admin</TrackingBadge>}
+                      </div>
+                      <p className="ntf-row-desc">
+                        {item.arbitration
+                          ? 'Persaingan klaim sedang dimediasi Admin. Petugas dapat membantu informasi fisik tanpa memutus sepihak.'
+                          : 'Klaim tunggal menunggu pemeriksaan bukti kepemilikan oleh petugas.'}
+                      </p>
+                    </div>
+                    <Link className="msg-action-btn is-primary ntf-cta" to={`/klaim/${item.id}/chat?klaim=${claim.id}`}>
+                      <ShieldCheck size={14} /> Periksa Berkas
+                    </Link>
+                  </article>
+                ))}
+                <div style={{ padding: '0 14px 12px' }}>
+                  <Pagination page={claimsPaging.page} totalPages={claimsPaging.totalPages} totalItems={claimsPaging.totalItems} pageSize={claimsPaging.pageSize} onPage={claimsPaging.setPage} label="klaim" />
                 </div>
-                <Link className="msg-action-btn is-primary ntf-cta" to={`/klaim/${item.id}/chat?klaim=${claim.id}`}>
-                  <ShieldCheck size={14} /> Periksa Berkas
-                </Link>
-              </article>
-            )) : (
+              </>
+            ) : (
               <div className="msg-empty">
                 <ShieldCheck size={24} />
                 <h3>Belum ada klaim masuk</h3>
@@ -490,30 +517,37 @@ export default function StaffWorkspace({ role, user, items = [], catalog, act })
               <span>Barang Siap Diambil &amp; Serah Terima</span>
               <span>{pickupItems.length} barang</span>
             </div>
-            {pickupItems.length > 0 ? pickupItems.map(item => (
-              <article key={item.id} className="ntf-row">
-                <Thumb item={item} />
-                <div className="ntf-row-body">
-                  <div className="ntf-row-top">
-                    <span className="ntf-row-title">{item.name}</span>
-                    <TrackingBadge tone={item.handoverHeld ? 'danger' : 'success'}>
-                      {item.handoverHeld ? 'Serah terima ditahan' : (item.tracking?.reportStatus?.label || 'Siap diambil')}
-                    </TrackingBadge>
-                  </div>
-                  <p className="ntf-row-desc">
-                    Lokasi simpan: <strong>{item.storage || 'Pos layanan fakultas'}</strong>
-                    {item.handoverHeld && ` · ${item.handoverHoldReason}`}
-                  </p>
+            {pickupItems.length > 0 ? (
+              <>
+                {pickupPaging.pagedItems.map(item => (
+                  <article key={item.id} className="ntf-row">
+                    <Thumb item={item} />
+                    <div className="ntf-row-body">
+                      <div className="ntf-row-top">
+                        <span className="ntf-row-title">{item.name}</span>
+                        <TrackingBadge tone={item.handoverHeld ? 'danger' : 'success'}>
+                          {item.handoverHeld ? 'Serah terima ditahan' : (item.tracking?.reportStatus?.label || 'Siap diambil')}
+                        </TrackingBadge>
+                      </div>
+                      <p className="ntf-row-desc">
+                        Lokasi simpan: <strong>{item.storage || 'Pos layanan fakultas'}</strong>
+                        {item.handoverHeld && ` · ${item.handoverHoldReason}`}
+                      </p>
+                    </div>
+                    {item.handoverHeld ? (
+                      <span className="msg-kind-tag"><AlertTriangle size={12} /> Ditahan Admin</span>
+                    ) : (
+                      <Link className="msg-action-btn is-primary ntf-cta" to={`/serah-terima/${item.id}`}>
+                        <KeyRound size={14} /> Verifikasi &amp; Serahkan
+                      </Link>
+                    )}
+                  </article>
+                ))}
+                <div style={{ padding: '0 14px 12px' }}>
+                  <Pagination page={pickupPaging.page} totalPages={pickupPaging.totalPages} totalItems={pickupPaging.totalItems} pageSize={pickupPaging.pageSize} onPage={pickupPaging.setPage} label="barang" />
                 </div>
-                {item.handoverHeld ? (
-                  <span className="msg-kind-tag"><AlertTriangle size={12} /> Ditahan Admin</span>
-                ) : (
-                  <Link className="msg-action-btn is-primary ntf-cta" to={`/serah-terima/${item.id}`}>
-                    <KeyRound size={14} /> Verifikasi &amp; Serahkan
-                  </Link>
-                )}
-              </article>
-            )) : (
+              </>
+            ) : (
               <div className="msg-empty">
                 <KeyRound size={24} />
                 <h3>Belum ada barang siap diambil</h3>

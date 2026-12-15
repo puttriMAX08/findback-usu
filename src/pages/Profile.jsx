@@ -7,6 +7,7 @@ import ReportActions from '../components/ReportActions'
 import PhotoInput from '../components/PhotoInput'
 import { ProgressStepper, TrackingBadge } from '../components/TrackingWidgets'
 import { BrowserAlertToggle } from '../components/LiveAlerts'
+import Pagination, { usePagination } from '../components/Pagination'
 
 function Thumb({ item }) {
   if (!item) return null
@@ -36,6 +37,10 @@ export function Profile({
   const mine = items.filter(i => i.owner === 'saya')
   const claimItems = items.filter(i => i.claims.some(c => c.mine))
   const myComplaints = items.flatMap(i => (i.complaints || []).map(c => ({ item: i, complaint: c })))
+
+  const minePaging = usePagination(mine, 6, tab)
+  const claimsPaging = usePagination(claimItems, 8, tab)
+  const complaintsPaging = usePagination(myComplaints, 8, tab)
 
   const identityTypes = catalog?.identityTypes || [
     { id: 'NIM', label: 'NIM (Mahasiswa)' },
@@ -348,45 +353,58 @@ export function Profile({
       )}
 
       {tab === 'Laporan Saya' && (
-        mine.length
-          ? <div className="grid">{mine.map(item => <article key={item.id}><ItemCard item={item} /><ReportActions item={item} act={act} /></article>)}</div>
-          : <p className="box">Laporan pribadi yang Anda kirim akan tampil di sini.</p>
+        mine.length ? (
+          <>
+            <div className="grid">{minePaging.pagedItems.map(item => <article key={item.id}><ItemCard item={item} /><ReportActions item={item} act={act} /></article>)}</div>
+            <Pagination page={minePaging.page} totalPages={minePaging.totalPages} totalItems={minePaging.totalItems} pageSize={minePaging.pageSize} onPage={minePaging.setPage} label="laporan" />
+          </>
+        ) : <p className="box">Laporan pribadi yang Anda kirim akan tampil di sini.</p>
       )}
 
       {tab === 'Klaim Saya' && (
         <section className="box">
           <h2>Klaim Saya</h2>
-          {claimItems.length ? claimItems.map(i => {
-            const mineClaim = i.claims.find(c => c.mine)
-            return (
-              <Link className="record-link" key={i.id} to={`/klaim/${i.id}/chat?klaim=${mineClaim?.id}`}>
-                <Thumb item={i} />
-                <b>{i.name}</b>
-                <TrackingBadge tone={mineClaim?.claimStatus?.tone || 'info'}>
-                  {mineClaim?.claimStatus?.label || mineClaim?.state}
-                </TrackingBadge>
-                <ArrowUpRight size={16} />
-              </Link>
-            )
-          }) : <p>Belum ada klaim kepemilikan yang Anda ajukan.</p>}
+          {claimItems.length ? (
+            <>
+              {claimsPaging.pagedItems.map(i => {
+                const mineClaim = i.claims.find(c => c.mine)
+                return (
+                  <Link className="record-link" key={i.id} to={`/klaim/${i.id}/chat?klaim=${mineClaim?.id}`}>
+                    <Thumb item={i} />
+                    <b>{i.name}</b>
+                    <TrackingBadge tone={mineClaim?.claimStatus?.tone || 'info'}>
+                      {mineClaim?.claimStatus?.label || mineClaim?.state}
+                    </TrackingBadge>
+                    <ArrowUpRight size={16} />
+                  </Link>
+                )
+              })}
+              <Pagination page={claimsPaging.page} totalPages={claimsPaging.totalPages} totalItems={claimsPaging.totalItems} pageSize={claimsPaging.pageSize} onPage={claimsPaging.setPage} label="klaim" />
+            </>
+          ) : <p>Belum ada klaim kepemilikan yang Anda ajukan.</p>}
         </section>
       )}
 
       {tab === 'Pengaduan Saya' && (
         <section className="box">
           <h2>Pengaduan Saya</h2>
-          {myComplaints.length ? myComplaints.map(({ item, complaint }) => (
-            <article key={complaint.id} className="record-link" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
-              <div className="row" style={{ width: '100%', justifyContent: 'space-between' }}>
-                <Link to={`/barang/${item.id}`}><strong>{item.name}</strong></Link>
-                <TrackingBadge tone={complaint.result ? 'success' : 'warning'}>
-                  {complaint.result ? 'Selesai' : 'Dalam pemeriksaan'}
-                </TrackingBadge>
-              </div>
-              <p style={{ margin: 0, fontSize: 13.5 }}>{complaint.text}</p>
-              {complaint.result && <small className="meta">Hasil Admin: {complaint.result}</small>}
-            </article>
-          )) : <p>Belum ada pengaduan yang Anda ajukan.</p>}
+          {myComplaints.length ? (
+            <>
+              {complaintsPaging.pagedItems.map(({ item, complaint }) => (
+                <article key={complaint.id} className="record-link" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                  <div className="row" style={{ width: '100%', justifyContent: 'space-between' }}>
+                    <Link to={`/barang/${item.id}`}><strong>{item.name}</strong></Link>
+                    <TrackingBadge tone={complaint.result ? 'success' : 'warning'}>
+                      {complaint.result ? 'Selesai' : 'Dalam pemeriksaan'}
+                    </TrackingBadge>
+                  </div>
+                  <p style={{ margin: 0, fontSize: 13.5 }}>{complaint.text}</p>
+                  {complaint.result && <small className="meta">Hasil Admin: {complaint.result}</small>}
+                </article>
+              ))}
+              <Pagination page={complaintsPaging.page} totalPages={complaintsPaging.totalPages} totalItems={complaintsPaging.totalItems} pageSize={complaintsPaging.pageSize} onPage={complaintsPaging.setPage} label="pengaduan" />
+            </>
+          ) : <p>Belum ada pengaduan yang Anda ajukan.</p>}
         </section>
       )}
 
@@ -562,6 +580,9 @@ export function Notifications({ role, items = [], notices = [], unreadNotices = 
   const showActions = (filter === 'all' || filter === 'transaction') && actionTasks.length > 0
   const showMatches = (filter === 'all' || filter === 'match') && availableMatches.length > 0
 
+  const groupsPaging = usePagination(groups, 8, filter)
+  const matchesPaging = usePagination(availableMatches, 6, filter)
+
   return (
     <Need role={role} roles={['user', 'staff', 'admin']}>
       <div className="ntf-shell">
@@ -633,59 +654,66 @@ export function Notifications({ role, items = [], notices = [], unreadNotices = 
             <span>Aktivitas Terbaru</span>
             <span>{filteredNotices.length} pemberitahuan</span>
           </div>
-          {groups.length > 0 ? groups.map(group => {
-            const latest = group.entries[0]
-            const canRevise = group.item?.hiddenFromPublic && group.item.editMode && latest.eventType === 'report_moderation'
-            const primaryPath = canRevise ? '/laporan/' + group.item.id + '/edit' : latest.internalPath || (group.item ? `/barang/${group.item.id}` : '/notifikasi')
-            const ctaLabel = canRevise ? 'Edit laporan' : latest.eventType === 'chat_message'
-              ? 'Buka chat'
-              : latest.internalPath?.startsWith('/klaim/')
-                ? 'Lihat klaim'
-                : latest.internalPath?.startsWith('/serah-terima/')
-                  ? 'Serah terima'
-                  : group.item
-                    ? 'Lihat detail'
-                    : 'Buka'
+          {groups.length > 0 ? (
+            <>
+              {groupsPaging.pagedItems.map(group => {
+                const latest = group.entries[0]
+                const canRevise = group.item?.hiddenFromPublic && group.item.editMode && latest.eventType === 'report_moderation'
+                const primaryPath = canRevise ? '/laporan/' + group.item.id + '/edit' : latest.internalPath || (group.item ? `/barang/${group.item.id}` : '/notifikasi')
+                const ctaLabel = canRevise ? 'Edit laporan' : latest.eventType === 'chat_message'
+                  ? 'Buka chat'
+                  : latest.internalPath?.startsWith('/klaim/')
+                    ? 'Lihat klaim'
+                    : latest.internalPath?.startsWith('/serah-terima/')
+                      ? 'Serah terima'
+                      : group.item
+                        ? 'Lihat detail'
+                        : 'Buka'
 
-            return (
-              <article key={group.key} className={`ntf-row${group.unreadCount > 0 ? ' is-unread' : ''}`}>
-                {group.item ? (
-                  <Thumb item={group.item} />
-                ) : (
-                  <span className="msg-thumb" aria-hidden="true"><ShieldCheck size={18} /></span>
-                )}
-                <div className="ntf-row-body">
-                  <div className="ntf-row-top">
-                    <span className="ntf-row-title">
-                      {group.item ? group.item.name : 'Akun & Sistem'}
-                    </span>
-                    {group.unreadCount > 0 && (
-                      <span className="msg-thread-badge">{group.unreadCount} baru</span>
+                return (
+                  <article key={group.key} className={`ntf-row${group.unreadCount > 0 ? ' is-unread' : ''}`}>
+                    {group.item ? (
+                      <Thumb item={group.item} />
+                    ) : (
+                      <span className="msg-thumb" aria-hidden="true"><ShieldCheck size={18} /></span>
                     )}
-                  </div>
-                  <p className="ntf-row-desc">{latest.text}</p>
-                  <span className="ntf-row-time">{latest.time}</span>
+                    <div className="ntf-row-body">
+                      <div className="ntf-row-top">
+                        <span className="ntf-row-title">
+                          {group.item ? group.item.name : 'Akun & Sistem'}
+                        </span>
+                        {group.unreadCount > 0 && (
+                          <span className="msg-thread-badge">{group.unreadCount} baru</span>
+                        )}
+                      </div>
+                      <p className="ntf-row-desc">{latest.text}</p>
+                      <span className="ntf-row-time">{latest.time}</span>
 
-                  {group.entries.length > 1 && (
-                    <ul className="ntf-sublist">
-                      {group.entries.slice(1, 5).map((entry, idx) => {
-                        const subPath = entry.internalPath || (group.item ? `/barang/${group.item.id}` : '/notifikasi')
-                        return (
-                          <li key={idx} className="ntf-subitem">
-                            <Link to={subPath}>{entry.text}</Link>
-                            <span className="ntf-row-time">{entry.time}</span>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  )}
-                </div>
-                <Link className="msg-action-btn ntf-cta" to={primaryPath} onClick={() => { if (!latest.read && latest.noticeId != null) markNotificationsRead(latest.noticeId) }}>
-                  {ctaLabel} <ArrowUpRight size={13} />
-                </Link>
-              </article>
-            )
-          }) : (
+                      {group.entries.length > 1 && (
+                        <ul className="ntf-sublist">
+                          {group.entries.slice(1, 5).map((entry, idx) => {
+                            const subPath = entry.internalPath || (group.item ? `/barang/${group.item.id}` : '/notifikasi')
+                            return (
+                              <li key={idx} className="ntf-subitem">
+                                <Link to={subPath}>{entry.text}</Link>
+                                <span className="ntf-row-time">{entry.time}</span>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                    <Link className="msg-action-btn ntf-cta" to={primaryPath} onClick={() => { if (!latest.read && latest.noticeId != null) markNotificationsRead(latest.noticeId) }}>
+                      {ctaLabel} <ArrowUpRight size={13} />
+                    </Link>
+                  </article>
+                )
+              })}
+              <div style={{ padding: '0 14px 12px' }}>
+                <Pagination page={groupsPaging.page} totalPages={groupsPaging.totalPages} totalItems={groupsPaging.totalItems} pageSize={groupsPaging.pageSize} onPage={groupsPaging.setPage} label="grup notifikasi" />
+              </div>
+            </>
+          ) : (
             <div className="msg-empty">
               <h3>{filter === 'unread' ? 'Semua notifikasi telah dibaca' : 'Belum ada pemberitahuan'}</h3>
               <p>
@@ -703,7 +731,7 @@ export function Notifications({ role, items = [], notices = [], unreadNotices = 
               <span>Barang Berpotensi Cocok</span>
               <span>{availableMatches.length} rekomendasi</span>
             </div>
-            {availableMatches.map(({ lost, found, score, reasons }) => {
+            {matchesPaging.pagedItems.map(({ lost, found, score, reasons }) => {
               const foundItem = reports.get(found)
               const lostItem = reports.get(lost)
               return (
@@ -724,6 +752,9 @@ export function Notifications({ role, items = [], notices = [], unreadNotices = 
                 </article>
               )
             })}
+            <div style={{ padding: '0 14px 12px' }}>
+              <Pagination page={matchesPaging.page} totalPages={matchesPaging.totalPages} totalItems={matchesPaging.totalItems} pageSize={matchesPaging.pageSize} onPage={matchesPaging.setPage} label="rekomendasi" />
+            </div>
           </section>
         )}
       </div>

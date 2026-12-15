@@ -2251,6 +2251,7 @@ export function AdminNotificationsSection({
   onFeedback,
 }) {
   const [filter, setFilter] = useState('unread')
+  const [page, setPage] = useState(1)
   const [busy, setBusy] = useState(false)
 
   const filtered = notices.filter(n => {
@@ -2258,6 +2259,11 @@ export function AdminNotificationsSection({
     if (filter === 'all') return true
     return classifyAdminNotice(n).cat === filter
   })
+
+  const PAGE_SIZE = 10
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, page), totalPages)
+  const paged = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   async function markAll() {
     if (!markNotificationsRead || busy || unreadNotices === 0) return
@@ -2323,7 +2329,7 @@ export function AdminNotificationsSection({
             role="tab"
             aria-selected={filter === t.id}
             className={`adm-tab${filter === t.id ? ' is-active' : ''}`}
-            onClick={() => setFilter(t.id)}
+            onClick={() => { setFilter(t.id); setPage(1) }}
           >
             {t.label}
           </button>
@@ -2338,7 +2344,7 @@ export function AdminNotificationsSection({
               sub={filter === 'unread' ? 'Buka tab Semua untuk melihat riwayat.' : 'Belum ada notifikasi pada kategori ini.'}
             />
           ) : (
-            filtered.map((n, idx) => {
+            paged.map((n, idx) => {
               const info = classifyAdminNotice(n)
               return (
                 <article
@@ -2388,6 +2394,12 @@ export function AdminNotificationsSection({
             })
           )}
         </div>
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={filtered.length}
+          onPage={setPage}
+        />
       </section>
     </>
   )
