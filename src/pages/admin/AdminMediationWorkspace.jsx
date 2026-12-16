@@ -35,6 +35,8 @@ export default function AdminMediationWorkspace({
   const [selectedId, setSelectedId] = useState(evidenceId || null)
   const [activeTab, setTab] = useState(evidenceId ? 'evidence' : 'overview')
   const [page, setPage] = useState(1)
+  const [holdReason, setHoldReason] = useState('')
+  const [busy, setBusy] = useState(false)
   const scrollRef = useRef(null)
   function setActiveTab(tab) {
     setTab(tab)
@@ -57,8 +59,6 @@ export default function AdminMediationWorkspace({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [selectedId, busy])
-  const [holdReason, setHoldReason] = useState('')
-  const [busy, setBusy] = useState(false)
 
   // Private chat inspection form state
   const [inspectClaimId, setInspectClaimId] = useState('')
