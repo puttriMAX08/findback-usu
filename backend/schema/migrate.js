@@ -1,3 +1,4 @@
+// Script migrasi skema SQL PostgreSQL dan seed data awal (npm run db:migrate / db:seed)
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'

@@ -1,3 +1,4 @@
+// Halaman autentikasi: Masuk, Daftar, Pemulihan kata sandi, Atur ulang sandi, & Sengketa identitas
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Eye, EyeOff, KeyRound, ShieldAlert, ShieldCheck, TicketCheck } from 'lucide-react'
@@ -40,6 +41,7 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
 
   const activeUserType = userTypes.find(t => t.id === userType) || userTypes[0]
 
+// Menangani pengiriman form login atau pendaftaran akun baru
   async function submit(event) {
     event.preventDefault()
     if (busy) return
@@ -87,6 +89,7 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
     } finally { setBusy(false) }
   }
 
+// Mengirim permintaan pemulihan kata sandi ke antrean verifikasi Admin
   async function handleForgot(event) {
     event.preventDefault()
     if (busy) return
@@ -101,6 +104,7 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
     } finally { setBusy(false) }
   }
 
+// Mengatur ulang kata sandi menggunakan kode sekali pakai dari Admin
   async function handleReset(event) {
     event.preventDefault()
     if (busy) return
@@ -122,6 +126,7 @@ function AccessPage({ login, forgotPassword, resetPassword, reportIdentityDisput
     } finally { setBusy(false) }
   }
 
+// Melaporkan penyalahgunaan identitas kampus ke antrean pengaduan Admin
   async function handleDispute(event) {
     event.preventDefault()
     if (busy) return

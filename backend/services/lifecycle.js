@@ -1,3 +1,4 @@
+// Aturan siklus hidup laporan, pencocokan rule-based, kewenangan penyimpan, dan akses chat
 import { AREA, inArea } from '../config/locations.js'
 import { parseReportDate } from '../utils/reportDate.js'
 
@@ -27,6 +28,7 @@ export function isItemCustodian(u, item) {
   return false
 }
 
+// Menentukan penerima chat langsung yang sah berdasarkan kondisi & penyimpan barang saat ini
 export function reportContactId(actor, item) {
   if (!personal(actor) || actor.restricted || item.archived || inArchive(item)) return null
   const recipient = item.type === 'temuan' && !isItemCustodian(actor, item) ? item.custodian : item.author

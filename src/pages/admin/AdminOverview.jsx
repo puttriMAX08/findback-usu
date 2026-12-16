@@ -1,3 +1,4 @@
+// Halaman Ringkasan Dashboard Admin: 4 KPI utama, tindakan prioritas, distribusi status, & aktivitas terbaru
 import {
   FileText, CheckCircle2, PackageCheck, AlertCircle,
   ArrowRight, Activity,

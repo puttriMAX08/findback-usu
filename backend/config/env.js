@@ -1,6 +1,8 @@
+// Membaca variabel lingkungan (backend/.env) serta memvalidasi HOST dan PORT server
 import { loadEnvFile } from 'node:process'
 import { fileURLToPath } from 'node:url'
 
+// Memuat backend/.env secara aman dan mengembalikan konfigurasi host & port
 export function readServerConfig() {
   try {
     loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url)))

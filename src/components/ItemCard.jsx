@@ -1,8 +1,10 @@
+// Komponen kartu laporan barang (Hilang/Temuan) pada Beranda dan Profil
 import { Link } from 'react-router-dom'
 import { MapPin, CalendarDays, SearchX, PackageCheck } from 'lucide-react'
 import { CatIcon } from './Layout'
 import { Artwork } from '../assets/Artwork'
 
+// Menampilkan foto/ilustrasi barang beserta badge "Barang Hilang" atau "Barang Temuan"
 export function ItemArt({item}) {
   const kind = item.cat === 'Dompet' && item.color?.toLowerCase() === 'cokelat' ? 'Dompet cokelat' : item.cat
   const isLost = item.type === 'hilang'
@@ -18,6 +20,7 @@ export function ItemArt({item}) {
 
 const statusClass = (s) => /dikembalikan/i.test(s) ? 'done' : /dicari/i.test(s) ? 'seek' : 'hold'
 
+// Kartu ringkas laporan yang mengarah ke halaman detail barang
 export default function ItemCard({ item }) {
   return <Link to={'/barang/' + item.id} className={'card is-' + item.type}>
     <ItemArt item={item}/>

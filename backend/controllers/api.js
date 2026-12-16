@@ -1,15 +1,19 @@
+// Controller HTTP Express: meneruskan permintaan rute ke lapisan store/service
 import { isDevOutboxEnabled } from '../services/whatsappProvider.js'
 
+// Mengambil IP klien dari header proxy atau socket untuk pencatatan keamanan
 function clientIp(req) {
   const forwarded = req.get('x-forwarded-for')
   if (forwarded) return forwarded.split(',')[0].trim()
   return req.ip || req.socket?.remoteAddress || '127.0.0.1'
 }
 
+// Mengirim respons gambar JPEG dengan header keamanan nosniff
 function sendJpeg(res, bytes) {
   res.type('image/jpeg').set('X-Content-Type-Options', 'nosniff').send(bytes)
 }
 
+// Kumpulan handler untuk endpoint publik (tanpa wajib akun aktif)
 export function createPublicControllers(store) {
   return {
     async state(req, res) {
@@ -62,6 +66,7 @@ export function createPublicControllers(store) {
   }
 }
 
+// Kumpulan handler untuk endpoint privat (profil, transaksi barang, chat, petugas, admin)
 export function createPrivateControllers(store) {
   return {
     async logout(req, res) {

@@ -1,3 +1,4 @@
+// Sistem alert web langsung: popup toast, Web Notification API, chime Web Audio, & counter tab
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Bell, BellRing, X, ArrowUpRight, Volume2 } from 'lucide-react'
@@ -10,6 +11,7 @@ function getNoticeKey(n) {
   return `txt:${n?.item || 0}:${n?.time || ''}:${n?.text || ''}`
 }
 
+// Memutar nada chime lembut dua nada lewat Web Audio API tanpa file eksternal
 export function playAlertChime() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext
@@ -37,6 +39,7 @@ export function playAlertChime() {
   }
 }
 
+// Menampilkan notifikasi asli browser/OS jika izin sudah diberikan
 function showBrowserNotification(title, body, onClick) {
   if (typeof window === 'undefined' || !('Notification' in window)) return
   if (window.Notification.permission !== 'granted') return
@@ -62,6 +65,7 @@ export function triggerTestWebAlert() {
   }
 }
 
+// Tombol aktivasi dan indikator status izin notifikasi browser
 export function BrowserAlertToggle({ compact = false }) {
   const supported = typeof window !== 'undefined' && 'Notification' in window
   const [permission, setPermission] = useState(() => (supported ? window.Notification.permission : 'unsupported'))
@@ -118,6 +122,42 @@ export function BrowserAlertToggle({ compact = false }) {
   )
 }
 
+<<<<<<< Updated upstream
+=======
+// Menentukan rute tujuan yang tepat saat popup alert atau notifikasi browser diklik
+function resolveNoticePath(n, role) {
+  const rawPath = typeof n?.internalPath === 'string' ? n.internalPath : ''
+  const txt = String(n?.text || '').toLowerCase()
+  const ev = String(n?.eventType || '')
+
+  if (role === 'admin') {
+    if (rawPath.startsWith('/admin/pengguna')) {
+      const tab = rawPath.includes('pemulihan=') ? 'recovery' : rawPath.includes('perubahan=') ? 'changes' : 'pending'
+      return `/admin?bagian=users&tab=${tab}`
+    }
+    if (rawPath.startsWith('/admin/pengaduan') || txt.includes('pengaduan') || txt.includes('sengketa identitas')) {
+      return '/admin?bagian=complaints'
+    }
+    if (ev.includes('registration') || txt.includes('pendaftaran') || txt.includes('pemulihan') || txt.includes('perubahan data')) {
+      return '/admin?bagian=users&tab=pending'
+    }
+    if (ev.includes('dispute') || txt.includes('mediasi') || txt.includes('bersaing') || txt.includes('keberatan') || txt.includes('komunikasi kasus')) {
+      return n?.item ? `/admin?mediasi=${n.item}` : '/admin?bagian=mediation'
+    }
+    if (n?.item) {
+      return `/admin?bagian=reports&laporan=${n.item}`
+    }
+    return '/admin?bagian=notifications'
+  }
+
+  if (rawPath && rawPath.startsWith('/') && !rawPath.startsWith('/admin')) {
+    return rawPath
+  }
+  if (n?.item) return `/barang/${n.item}`
+  return '/notifikasi'
+}
+
+>>>>>>> Stashed changes
 export default function LiveAlerts({
   user,
   role,

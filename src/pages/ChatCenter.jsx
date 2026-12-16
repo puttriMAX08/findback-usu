@@ -1,3 +1,4 @@
+// Pusat Pesan terpadu: chat laporan langsung, chat klaim (terintegrasi), dan komunikasi kasus Admin
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
@@ -9,6 +10,7 @@ import { request } from '../config/api'
 import { readImageFile } from '../components/chatImage'
 import { chatImageUploadError } from '../../backend/schema/chatImageFormat.js'
 
+// Menampilkan thumbnail foto barang atau inisial lawan bicara di daftar percakapan
 function ItemThumb({ item, fallback }) {
   return (
     <span className="msg-thumb" aria-hidden="true">

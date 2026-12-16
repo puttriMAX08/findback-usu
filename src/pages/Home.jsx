@@ -1,3 +1,4 @@
+// Halaman Beranda: hero, tombol buat laporan, filter katalog, grid kartu barang, & pagination
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowDown, ArrowRight, Search, SlidersHorizontal, SearchX, HandHeart, MapPin } from 'lucide-react'

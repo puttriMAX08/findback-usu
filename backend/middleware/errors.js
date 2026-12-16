@@ -1,7 +1,9 @@
+// Handler 404 untuk endpoint API yang tidak terdaftar
 export function notFound(req, res) {
   res.status(404).json({ error: 'Endpoint tidak ditemukan.' })
 }
 
+// Error handler terpusat Express: mengubah error bisnis/DB menjadi respons JSON aman
 export function handleError(error, req, res, next) {
   if (res.headersSent) return next(error)
   if (error.type === 'entity.parse.failed') {

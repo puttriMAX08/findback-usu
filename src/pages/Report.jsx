@@ -1,15 +1,18 @@
+// Halaman pembuatan dan pengeditan laporan barang hilang maupun barang temuan
 import { useState } from 'react'
 import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom'
 import { Need } from '../components/Layout'
 import PhotoInput from '../components/PhotoInput'
 import DateInput from '../components/DateInput'
 
+// Memisahkan teks lokasi tersimpan menjadi preset area + detail tambahan
 function splitLocation(loc, locations) {
   if (!loc) return { preset: locations[0], detail: '' }
   const preset = locations.find(location => loc === location || loc.startsWith(location + ' - ')) || 'lain'
   return { preset, detail: preset === 'lain' ? loc : loc.slice(preset.length + 3) }
 }
 
+// Pembungkus otorisasi halaman Lapor/Edit (hanya User & Petugas aktif)
 export default function Report({ role, items, ...props }) {
   const { id, type } = useParams()
   const item = id ? items.find(item => String(item.id) === id) : null

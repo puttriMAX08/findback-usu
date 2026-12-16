@@ -8,7 +8,9 @@ export const AREA = [
   { id: 'toilet', label: 'Toilet pria & wanita', keys: ['toilet', 'wc', 'kamar mandi'] },
   { id: 'corner', label: 'Corner', keys: ['corner', 'croner'] },
 ]
+// Daftar preset lokasi kejadian untuk dropdown formulir laporan
 export const LOKASI_PRESET = ['Pendopo Fasilkom-TI', 'Parkiran Fasilkom-TI', 'Ruang Kelas Fasilkom-TI', 'Laboratorium Fasilkom-TI', 'Lobi & Tangga Fasilkom-TI', 'Musala Fasilkom-TI', 'Toilet pria Fasilkom-TI', 'Toilet wanita Fasilkom-TI', 'WiFi Corner']
+// Mengecek apakah teks lokasi termasuk ke dalam area tertentu
 export const inArea = (loc, id) => {
   const l = loc.toLowerCase()
   if (id === 'lainnya') return !AREA.some(a => a.keys.some(k => l.includes(k)))

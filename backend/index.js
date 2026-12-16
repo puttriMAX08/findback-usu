@@ -1,9 +1,11 @@
+// Entry point server Node.js untuk menjalankan Express lokal (port 3000)
 import { createApp } from './app.js'
 import { readServerConfig } from './config/env.js'
 
 const config = readServerConfig()
 const app = createApp()
 
+// Jalankan listener HTTP hanya saat bukan di lingkungan serverless Vercel
 if (!process.env.VERCEL) {
   process.on('unhandledRejection', err => {
     console.error('[unhandledRejection]', err?.message || err)

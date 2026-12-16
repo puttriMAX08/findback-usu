@@ -1,7 +1,9 @@
+// Definisi seluruh endpoint HTTP API publik dan privat FindBack
 import { Router } from 'express'
 import { createPrivateControllers, createPublicControllers } from '../controllers/api.js'
 import { requireSession } from '../middleware/session.js'
 
+// Rute publik: state awal, pencarian, foto laporan, login/registrasi, dan pemulihan akun
 export function createPublicRoutes(store) {
   const routes = Router()
   const controller = createPublicControllers(store)
@@ -25,6 +27,7 @@ export function createPublicRoutes(store) {
   return routes
 }
 
+// Rute privat (wajib login & akun aktif): profil, laporan, klaim, chat, petugas, dan admin
 export function createPrivateRoutes(store) {
   const routes = Router()
   const controller = createPrivateControllers(store)

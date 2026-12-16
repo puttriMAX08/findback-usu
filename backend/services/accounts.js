@@ -1,3 +1,4 @@
+// Proyeksi akun publik/pribadi serta helper layanan pengelolaan akun
 import { randomBytes, randomUUID } from 'node:crypto'
 import { allow, check, field } from '../utils/validation.js'
 import { image } from '../schema/report.js'
@@ -24,6 +25,7 @@ import {
 import { WA_TEMPLATES } from '../config/waTemplates.js'
 import { timestamp } from '../utils/transaction.js'
 
+// Menyaring data akun yang aman ditampilkan ke publik (tanpa email/WA/password)
 export const publicUser = ({ id, name, displayName, role, avatar, status, active }) => ({
   id,
   name: displayName || name,
@@ -32,6 +34,7 @@ export const publicUser = ({ id, name, displayName, role, avatar, status, active
   verified: status ? status === ACCOUNT_STATUS.ACTIVE : Boolean(active),
 })
 
+// Menyusun data profil lengkap milik pengguna yang sedang login sendiri
 export function selfUser(u) {
   if (!u) return null
   const st = accountStatus(u)

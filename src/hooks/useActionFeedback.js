@@ -1,3 +1,4 @@
+// Hook indikator loading otomatis pada tombol dan banner saat mutasi API berjalan
 import { useEffect, useRef, useState } from 'react'
 
 export function useActionFeedback() {
@@ -22,6 +23,7 @@ export function useActionFeedback() {
     }
   }, [])
 
+  // Menandai tombol pemicu sebagai loading dan mengembalikan fungsi pembersih
   function startAction() {
     const button = trigger.current
     const task = { button }

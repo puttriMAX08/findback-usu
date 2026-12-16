@@ -1,3 +1,4 @@
+// Pengolahan & moderasi blur mosaik foto laporan (JPEG) oleh Admin
 import { readFile } from 'node:fs/promises'
 import jpeg from 'jpeg-js'
 import { allow, check } from '../utils/validation.js'
@@ -15,14 +16,17 @@ const jpegPrefix = 'data:image/jpeg;base64,'
 export const photoDataUrl = bytes => jpegPrefix + bytes.toString('base64')
 export const photoModeratedNotice = 'Admin menyamarkan informasi sensitif pada foto laporanmu. Versi yang telah diburamkan kini tampil di laporan.'
 
+// Memastikan hanya Admin aktif yang boleh memoderasi foto
 export function requirePhotoAdmin(actor) {
   allow(actor?.role === 'admin' && isAccountActive(actor))
 }
 
+// Mencegah konflik edit foto jika versi foto sudah berubah
 export function checkPhotoRevision(revision, current) {
   check(revision === current, 'Foto laporan sudah berubah. Buka kembali editor foto.')
 }
 
+// Membaca byte JPEG dari data URL tersimpan atau file foto demo
 export async function photoBytes(reference) {
   if (reference?.startsWith(jpegPrefix)) return Buffer.from(reference.slice(jpegPrefix.length), 'base64')
   const file = demoPhotos.get(reference)
@@ -30,6 +34,7 @@ export async function photoBytes(reference) {
   return readFile(file)
 }
 
+// Memvalidasi koordinat 1–20 area kotak blur yang dipilih Admin
 export function validPhotoAreas(areas) {
   check(Array.isArray(areas) && areas.length > 0 && areas.length <= 20, 'Pilih antara 1 dan 20 area blur.', 400)
   return areas.map(area => {

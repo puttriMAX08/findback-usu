@@ -1,3 +1,4 @@
+// Workspace operasional Petugas Layanan Fakultas: ringkasan, penitipan, inventaris, klaim masuk, & pengambilan
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -15,6 +16,7 @@ function Thumb({ item }) {
   )
 }
 
+// Halaman utama Layanan Petugas dengan filter, verifikasi kode penitipan, & pemeriksaan fisik
 export default function StaffWorkspace({ role, user, items = [], catalog, act }) {
   const [tab, setTab] = useState('overview') // overview | deposits | inventory | claims | pickup
   const [query, setQuery] = useState('')

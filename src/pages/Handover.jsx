@@ -1,6 +1,8 @@
+// Halaman Serah Terima dua arah: konfirmasi penerimaan pemilik & verifikasi kode 6 digit penyimpan
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import { ItemArt } from '../components/ItemCard'
 
+// Mengatur penerbitan kode pengambilan (pemilik) dan verifikasi kode penyerahan (penemu/petugas)
 export default function Handover({ items, act }) {
   const { id } = useParams(), nav = useNavigate(), item = items.find(i => i.id == id)
   const claim = item?.claims.find(c => c.state === 'Disetujui')

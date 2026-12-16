@@ -1,3 +1,4 @@
+// Proyeksi data laporan, pencarian, notifikasi, dan snapshot state sesuai hak akses (RBAC/CBAC)
 import { services, personal, inArchive, matching, matchTier, hasTransaction, canReadClaimChat, hasActiveChatGrant, isItemCustodian, reportContactId, codeExpired } from './lifecycle.js'
 import { publicUser, selfUser } from './accounts.js'
 import { CATS } from '../config/categories.js'

@@ -1,3 +1,4 @@
+// Halaman pengajuan klaim kepemilikan dan berkas diskusi/verifikasi klaim
 import PhotoInput from '../components/PhotoInput'
 import { ItemArt } from '../components/ItemCard'
 import ClaimConversation from '../components/ClaimConversation'
@@ -5,6 +6,7 @@ import { ProgressStepper, TrackingBadge, TransactionHoldBanner } from '../compon
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
+// Formulir pengajuan klaim barang temuan beserta tautan laporan kehilangan (opsional)
 export function Claim({ items, act }) {
   const [attachment, setAttachment] = useState()
   const { id } = useParams(), [query] = useSearchParams(), nav = useNavigate(), item = items.find(i => i.id == id)

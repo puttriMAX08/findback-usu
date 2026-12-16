@@ -1,3 +1,4 @@
+// Router utama aplikasi: memisahkan layout Dedicated Admin dari layout Pengguna/Petugas
 import { useEffect } from 'react'
 import { useBackend } from './hooks/useBackend'
 import { Link, Routes, Route, useLocation } from 'react-router-dom'
@@ -18,12 +19,14 @@ import { Staff, Admin } from './pages/Dashboard'
 import DevWaOutbox from './pages/DevWaOutbox'
 import Guide from './pages/Guide'
 
+// Indikator mengambang saat proses mutasi API berlangsung
 function ActionProgress() {
   return <div className="fb-progress" role="status">
     <span className="fb-spinner" aria-hidden="true" /> Sedang memproses…
   </div>
 }
 
+// Komponen root yang mengatur seluruh rute halaman dan menyuntikkan state backend
 export default function App() {
   const location=useLocation()
   const p = useBackend()

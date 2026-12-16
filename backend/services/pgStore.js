@@ -1,3 +1,4 @@
+// Layanan utama penyimpanan PostgreSQL (pgStore): autentikasi, laporan, klaim, mediasi, penitipan, serah terima, chat, & admin
 import { createHash, randomUUID } from 'node:crypto'
 import pg from 'pg'
 import { readServerConfig } from '../config/env.js'
@@ -85,6 +86,22 @@ async function withPgRetry(fn, retries = 2) {
   }
 }
 
+<<<<<<< Updated upstream
+=======
+// Menghapus query sslmode dari URL agar opsi SSL rejectUnauthorized: false tidak tertimpa driver pg
+function cleanPgUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl)
+    u.searchParams.delete('sslmode')
+    u.searchParams.delete('uselibpqcompat')
+    return u.toString()
+  } catch {
+    return rawUrl
+  }
+}
+
+// Membuat pool koneksi PostgreSQL dengan auto-retry dan SSL otomatis untuk Supabase/Neon
+>>>>>>> Stashed changes
 function createPool(connectionString) {
   readServerConfig()
   const url = connectionString || process.env.DATABASE_URL
@@ -114,6 +131,7 @@ function createPool(connectionString) {
   return pool
 }
 
+// Factory store utama yang menyediakan seluruh operasi transaksi atomik dan cache state 15 detik
 export function createPgStore({ pool: providedPool, connectionString, whatsappProvider } = {}) {
   const pool = providedPool || createPool(connectionString)
   const outbox = createPgWaOutbox(pool, whatsappProvider)

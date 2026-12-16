@@ -1,4 +1,9 @@
+<<<<<<< Updated upstream
 import { useState } from 'react'
+=======
+// Kontainer Dashboard Petugas dan Dedicated Admin Dashboard beserta sinkronisasi URL query
+import { useEffect, useState } from 'react'
+>>>>>>> Stashed changes
 import { useSearchParams } from 'react-router-dom'
 import { Need } from '../components/Layout'
 import AdminShell from '../components/admin/AdminShell'
@@ -15,10 +20,12 @@ import {
   AdminNotificationsSection,
 } from './admin/AdminSections'
 
+// Pembungkus halaman Dashboard Petugas
 export function Staff(props) {
   return <StaffWorkspace {...props} />
 }
 
+// Dashboard Admin: mengatur navigasi antar-menu sidebar, badge kasus, & query URL (?bagian/?mediasi)
 export function Admin({
   role, user, items = [], catalog, registrations = [], identityDisputes = [], adminData,
   notices = [], unreadNotices = 0, markNotificationsRead, initialSection = 'overview',
@@ -46,6 +53,7 @@ export function Admin({
   const openDisputesCount = identityDisputes.filter(d => d.status === 'OPEN').length
   const pendingAccountsCount = registrations.filter(r => r.status === 'PENDING_APPROVAL' || r.status === 'PENDING_OTP').length
 
+  // Berpindah bagian menu Admin sekaligus membersihkan parameter URL lama
   function navigateSection(nextSection, hint) {
     if (evidenceId && nextSection !== 'mediation') setParams({}, { replace: true })
     if (nextSection === 'users' && hint) setUsersTabHint(hint)

@@ -1,3 +1,4 @@
+// Konfigurasi aplikasi Express untuk API (/api) dan penyajian frontend statis (dist/)
 import express from 'express'
 import { fileURLToPath } from 'node:url'
 import { loadActor, requireActor } from './middleware/session.js'
@@ -6,6 +7,7 @@ import { createPublicRoutes, createPrivateRoutes } from './routes/api.js'
 import { createPgStore } from './services/pgStore.js'
 import { chatImageSizeError } from './schema/chatImageFormat.js'
 
+// Merakit router API Express lengkap dengan middleware sesi, batas body JSON, dan error handler
 export function createApi(store = createPgStore()) {
   const api = express()
   api.disable('x-powered-by')
@@ -30,6 +32,7 @@ export function createApi(store = createPgStore()) {
   return api
 }
 
+// Merakit server penuh: melayani /api sekaligus file statis frontend hasil build Vite
 export function createApp(store) {
   const app = express()
   const dist = fileURLToPath(new URL('../dist/', import.meta.url))

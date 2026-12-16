@@ -1,10 +1,13 @@
+// Klien HTTP frontend: mengelola token sesi (sessionStorage) dan pemanggilan fetch ke /api
 const SESSION_KEY = 'findback-session'
 
+// Menyimpan atau menghapus token sesi Bearer di sessionStorage tab browser
 export function setSession(token) {
   if (token) sessionStorage.setItem(SESSION_KEY, token)
   else sessionStorage.removeItem(SESSION_KEY)
 }
 
+// Mengirim permintaan HTTP JSON ke /api dengan header Authorization otomatis
 export async function request(path, { method = 'GET', body, signal, responseType } = {}) {
   const token = sessionStorage.getItem(SESSION_KEY)
   const headers = {}

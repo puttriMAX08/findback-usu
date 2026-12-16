@@ -1,6 +1,8 @@
+// Hook pencarian & filter katalog laporan ke endpoint /api/items dengan AbortController
 import { useEffect, useState } from 'react'
 import { request } from '../config/api'
 
+// Mengembalikan daftar laporan yang cocok dengan filter pencarian aktif
 export function useCatalog(items, filters) {
   const query = new URLSearchParams(filters).toString()
   const [result, setResult] = useState(null)

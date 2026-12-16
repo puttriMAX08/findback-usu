@@ -1,3 +1,4 @@
+// Halaman Detail Laporan: informasi barang, tracker progres, rekomendasi kecocokan, aksi klaim/penitipan, & riwayat
 import { useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { MapPin, Calendar, Lock, Sparkles, X, RotateCcw } from 'lucide-react'
@@ -12,6 +13,7 @@ import {
   TransactionHoldBanner,
 } from '../components/TrackingWidgets'
 
+// Form internal petugas untuk memperbarui lokasi penyimpanan barang di inventaris
 function StorageLocationForm({ id, locations, act }) {
   const [selection, setSelection] = useState('')
   const [saving, setSaving] = useState(false)

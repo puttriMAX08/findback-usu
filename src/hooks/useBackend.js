@@ -1,3 +1,4 @@
+// Hook utama sinkronisasi frontend-backend: polling /api/state (20 dtk) & seluruh aksi mutasi
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { request, setSession } from '../config/api'
 import { useActionFeedback } from './useActionFeedback'
@@ -10,6 +11,7 @@ export function useBackend() {
   const revision = useRef(0)
   const { processing, startAction } = useActionFeedback()
 
+// Mengambil snapshot state terbaru dari server dan mengabaikan respons yang sudah usang
   const refresh = useCallback(async () => {
     const current = ++revision.current
     try {
@@ -38,6 +40,7 @@ export function useBackend() {
     }
   }, [refresh])
 
+// Menjalankan operasi tulis (POST/DELETE) lalu otomatis menyegarkan state terbaru
   async function mutate(operation, silent = false) {
     const finish = silent ? null : startAction()
     setError('')

@@ -1,3 +1,4 @@
+// Halaman Profil pengguna (5 tab + pengaturan akun) dan halaman Notifikasi internal website
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowUpRight, Briefcase, KeyRound, LogOut, Plus, ShieldCheck } from 'lucide-react'
@@ -22,6 +23,7 @@ const USER_TYPE_LABELS = {
   petugas: 'Petugas Layanan Fakultas',
 }
 
+// Halaman Profil: ringkasan, laporan saya, klaim saya, pengaduan saya, & pengaturan akun
 export function Profile({
   role, items = [], user, catalog, notificationPrefs = [], myDataChangeRequests = [],
   act, completeProfile, resubmitRegistration, updateSafeProfile, changePassword,

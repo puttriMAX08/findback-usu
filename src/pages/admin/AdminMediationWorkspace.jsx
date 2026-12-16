@@ -1,3 +1,4 @@
+// Workspace Mediasi & Keberatan Admin: daftar kasus aktif + modal dialog 5 tab & keputusan atomik
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -14,6 +15,7 @@ const REQ_STATUS_META = {
   CANCELLED: { label: 'Dibatalkan', tone: 'neutral' },
 }
 
+// Komponen utama mediasi persaingan klaim, komunikasi 2 arah, akses chat CBAC, & keputusan serentak
 export default function AdminMediationWorkspace({
   evidenceId,
   rememberEvidence,

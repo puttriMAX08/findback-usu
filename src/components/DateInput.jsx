@@ -1,12 +1,15 @@
+// Komponen input tanggal berformat dd/mm/yyyy dengan kalender native dan nilai ISO internal
 import { useEffect, useRef, useState } from 'react'
 import { Calendar, X } from 'lucide-react'
 
+// Mengubah format YYYY-MM-DD menjadi dd/mm/yyyy untuk tampilan
 function isoToDisplay(iso) {
   if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return ''
   const [yyyy, mm, dd] = iso.split('-')
   return `${dd}/${mm}/${yyyy}`
 }
 
+// Memvalidasi input dd/mm/yyyy dan mengonversinya ke YYYY-MM-DD
 function parseDisplayToIso(text) {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(text || '').trim())
   if (!m) return null
@@ -17,6 +20,7 @@ function parseDisplayToIso(text) {
   return iso
 }
 
+// Menyisipkan garis miring otomatis saat pengguna mengetik angka tanggal
 function formatMaskedDigits(raw) {
   const digits = String(raw || '').replace(/\D/g, '').slice(0, 8)
   if (digits.length <= 2) return digits
